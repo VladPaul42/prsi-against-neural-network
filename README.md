@@ -62,9 +62,7 @@ My interest in game engines started long ago with chess. I had a basic idea of h
 
 A chess engine searches a tree of positions both players can see.
 
-The position on the board is one node. Every legal move leaves it for another. The opponent answers from there, and each answer is another node. A line of moves is one way the game can go.
-
-The engine follows a line until it decides to stop, then gives that position a score. The score is a judgment of the pieces still on the board: whose side they favor, and by how much. That number comes back up the line. On the engine's turn the higher score is kept. On the opponent's turn the lower score is kept, because the opponent wants the opposite. The move it plays is the first move of the line that remains.
+The engine follows a line of moves until it decides to stop, then gives that position a score. The score is a judgment of the pieces still on the board: whose side they favor, and by how much. But there's a problem, which makes it impossible to simply copy chess's approach.
 
 ## The problem
 
@@ -80,7 +78,7 @@ The third type covers non-Markovian, fogless games. This one includes all the nu
 
 And last but not least are non-Markovian games with fog of war. This includes poker, bridge, and prší. Making the right call in these games includes collecting hints from your prior moves as well as dealing with uncertainty.
 
-Chess is the first of these, and Prší is the last. The next section keeps the tree, and changes it so the engine can move when it cannot see the whole position, and when the moves that led there still matter.
+So how do we modify the tree search chess engines use to account for the fact that Prší is a type-4 game?
 
 ## ISMCTS
 
