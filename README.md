@@ -56,13 +56,33 @@ This is that game, opened again and stepped to the same decision. The lines are 
 
 The same review, further down the page, at move 13 of 24. The solid lines are each player's own estimate, from the cards that player could see. The dashed lines are the same positions with both hands known. The lower chart is how far those estimates sat from that. Below zero, that player was short of the chances the cards held.
 
-## Why I did this
+## The original idea
 
 My interest in game engines started long ago with chess. I had a basic idea of how they work. I knew what a node is, and what a tree search is, and I went on from that knowledge.
 
-A chess engine searches a tree of positions both players can see. I wanted that same search in a game where the position is only partly there. In Prší the missing cards are the opponent's hand and the order of the draw pile. A line through the tree is a line through one way those cards might be arranged. The engine had to live with that, one imagined deal at a time.
+A chess engine searches a tree of positions both players can see.
 
-## What is ISMCTS
+The position on the board is one node. Every legal move leaves it for another. The opponent answers from there, and each answer is another node. A line of moves is one way the game can go.
+
+The engine follows a line until it decides to stop, then gives that position a score. The score is a judgment of the pieces still on the board: whose side they favor, and by how much. That number comes back up the line. On the engine's turn the higher score is kept. On the opponent's turn the lower score is kept, because the opponent wants the opposite. The move it plays is the first move of the line that remains.
+
+## The problem
+
+There are four types of games, based on what information can be used to make the best decision in them.
+
+Picture a 2x2 matrix. On one side is fog of war: whether you can see the whole position at once. The other side is the so-called Markov property. It means the best decision depends only on the current state.
+
+So, the first type of game is the one where the best move can be made just by looking at the current situation and where nothing is hidden. Chess*, Checkers and Rubik's Cube fall under this category. These are often calculation-heavy and feature little to no intuition.
+
+The second type keeps the Markov property, but introduces the fog of war. This includes Scrabble, Wordle, and Minesweeper. And even though the best move doesn't necessarily guarantee victory, you can still find it just by looking at the board.
+
+The third type covers non-Markovian, fogless games. This one includes all the numerous variations of the iterated prisoner's dilemma. A common theme amongst the non-Markovian games is that it's the human element that makes them like that.
+
+And last but not least are non-Markovian games with fog of war. This includes poker, bridge, and prší. Making the right call in these games includes collecting hints from your prior moves as well as dealing with uncertainty.
+
+Chess is the first of these, and Prší is the last. The next section keeps the tree, and changes it so the engine can move when it cannot see the whole position, and when the moves that led there still matter.
+
+## ISMCTS
 
 Information set Monte Carlo tree search is a tree search for a position you only partly see.
 
@@ -70,7 +90,7 @@ What you can see is an information set: every deal that might still be the real 
 
 That is the idea. The habits of this particular search, and the network inside it, come next.
 
-## What is PPO
+## PPO
 
 Proximal policy optimization is how that network learned.
 
