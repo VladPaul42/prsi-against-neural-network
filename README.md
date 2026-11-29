@@ -70,6 +70,11 @@ There are four types of games, based on what information can be used to make the
 
 Picture a 2x2 matrix. On one side is fog of war: whether you can see the whole position at once. The other side is the so-called Markov property. It means the best decision depends only on the current state.
 
+| | No fog of war | Fog of war |
+| --- | --- | --- |
+| Markov | Type 1. Chess, Checkers, Rubik's Cube | Type 2. Scrabble, Wordle, Minesweeper |
+| Not Markov | Type 3. Iterated prisoner's dilemma | Type 4. Poker, bridge, Prší |
+
 So, the first type of game is the one where the best move can be made just by looking at the current situation and where nothing is hidden. Chess*, Checkers and Rubik's Cube fall under this category. These are often calculation-heavy and feature little to no intuition.
 
 The second type keeps the Markov property, but introduces the fog of war. This includes Scrabble, Wordle, and Minesweeper. And even though the best move doesn't necessarily guarantee victory, you can still find it just by looking at the board.
