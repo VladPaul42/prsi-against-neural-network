@@ -85,6 +85,8 @@ And last but not least are non-Markovian games with fog of war. This includes po
 
 So how do we modify the tree search chess engines use to account for the fact that Prší is a type-4 game?
 
+<em>*Assuming that prior castling, en passant, and the 50-move rule are embedded in the current position.</em>
+
 ## ISMCTS
 
 Information set Monte Carlo tree search is a tree search for a position you only partly see.
