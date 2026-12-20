@@ -34,10 +34,6 @@ Each player is dealt 6 cards. One card is turned up. That opening card has no ef
 
 The table opens in its own window, and also in a browser. Your cards are at the bottom. The other hand is face down across the table. Between you sit the draw pile and the discard. Recent moves stay along one side of the page. When you play an Over, the page asks you to name the suit.
 
-![Playing the bot, at the opening deal](<Project media/me-vs-the-bot.png>)
-
-This is a game against the bot, just dealt. The Bells 8 is the opening card, and each seat holds six cards. It is this seat's turn. This seat sees its own cards. The bot's hand stays hidden.
-
 The desktop app has two seats: you against the bot, or both seats the bot. In the browser a friend can also join with a room code. The person who starts the room is the host.
 
 ![Both bots, with the search and the win-chance bar](<Project media/bot-vs-bot.png>)
