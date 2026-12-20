@@ -15,6 +15,9 @@ from starlette.websockets import WebSocketDisconnect
 
 from server.review import (
     analyse_game,
+    delete_all_games,
+    delete_analysis_cache,
+    delete_game,
     fill_eval,
     game_frames,
     list_games,
@@ -37,10 +40,18 @@ class NoCacheStatic(StaticFiles):
         return response
 
 
-def create_app(room: Room, host: str = "127.0.0.1", port: int = 8000) -> FastAPI:
+def create_app(
+    room: Room,
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    *,
+    quiet: bool = False,
+    prepare=None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        _print_banner(app.state.room, app.state.host, app.state.port)
+        if not quiet:
+            _print_banner(app.state.room, app.state.host, app.state.port)
         yield
         if app.state.room.bot_factory is not None:
             from server.bot import shutdown
@@ -129,18 +140,11 @@ def create_app(room: Room, host: str = "127.0.0.1", port: int = 8000) -> FastAPI
                     err = await room.submit_action(player.seat, action, move)
                     if err:
                         await _error(websocket, err)
-                elif kind == "confirm_move":
-                    if player is None:
-                        await _error(websocket, "Join the room first.")
-                        continue
-                    err = await room.confirm_move(player, data.get("move"))
-                    if err:
-                        await _error(websocket, err)
                 elif kind == "rematch":
                     if player is None:
                         await _error(websocket, "Join the room first.")
                         continue
-                    if player.is_host and room.mode == 4:
+                    if player.is_host and room.mode == 3:
                         await room.next_game(player)
                     else:
                         await room.vote_rematch(player.seat)
@@ -178,7 +182,7 @@ def create_app(room: Room, host: str = "127.0.0.1", port: int = 8000) -> FastAPI
     def game_path(name: str) -> Path:
         path = safe_game_path(room.games_dir, name)
         if path is None:
-            raise HTTPException(status_code=404, detail="No such game.")
+            raise HTTPException(status_code=404, detail="No saved games.")
         return path
 
     @app.get("/review")
@@ -236,6 +240,25 @@ def create_app(room: Room, host: str = "127.0.0.1", port: int = 8000) -> FastAPI
         game_path(file)
         return _analysis_status(app, room, file)
 
+    @app.delete("/api/review/game")
+    async def review_delete_game(file: str, host: str = ""):
+        require_host(host)
+        game_path(file)
+        delete_game(room.games_dir, file)
+        _forget_analysis(app, room, file)
+        return {"deleted": file}
+
+    @app.delete("/api/review/games")
+    async def review_delete_all_games(host: str = ""):
+        require_host(host)
+        deleted = delete_all_games(room.games_dir)
+        for file in deleted:
+            _forget_analysis(app, room, file)
+        return {"deleted": deleted}
+
+    if prepare is not None:
+        prepare(app)
+
     @app.get("/table-texture.png")
     async def table_texture():
         path = ROOT / "design elements" / "table-texture.png"
@@ -246,6 +269,32 @@ def create_app(room: Room, host: str = "127.0.0.1", port: int = 8000) -> FastAPI
     app.mount("/cards", StaticFiles(directory=CARDS_DIR), name="cards")
     app.mount("/", NoCacheStatic(directory=STATIC_DIR, html=True), name="static")
     return app
+
+
+def _forget_analysis(app: FastAPI, room: Room, file: str) -> None:
+    """Drop finished analysis jobs for this game. A job still running may rewrite
+    the cache after the record is gone, so those leftovers are deleted when it ends.
+    """
+    running = []
+    for key, future in list(app.state.analyses.items()):
+        if key[0] != file:
+            continue
+        if future.done():
+            app.state.analyses.pop(key, None)
+        else:
+            running.append(future)
+    if not running:
+        delete_analysis_cache(room.games_dir, file)
+        return
+
+    def sweep(_future) -> None:
+        delete_analysis_cache(room.games_dir, file)
+        for key, future in list(app.state.analyses.items()):
+            if key[0] == file and future.done():
+                app.state.analyses.pop(key, None)
+
+    for future in running:
+        future.add_done_callback(sweep)
 
 
 def _analysis_status(app: FastAPI, room: Room, file: str) -> dict:

@@ -223,21 +223,20 @@ def test_review_spec_uses_the_requested_budget():
             "path": "runs/league/gen_003",
             "seconds": 3.0,
             "label": "gen_003",
-            "review_line_limit": 50_000,
+            "imagined_games_per_card_limit": 50_000,
             "bar_samples": 40,
         }
     )
-    assert spec["line_limit"] == 50_000
+    assert spec["imagined_games_per_card_limit"] == 50_000
     assert spec["bar_samples"] == 40
     assert spec["seed"] == 42
     assert "seconds" not in spec
     assert "iterations" not in spec
-    assert "review_line_limit" not in spec
 
 
 def test_review_spec_keeps_the_default_budget():
     spec = review_spec({"kind": "ismcts", "label": "plain ISMCTS", "seconds": 5.0})
-    assert spec["line_limit"] == 10_000
+    assert spec["imagined_games_per_card_limit"] == 10_000
     assert spec["bar_samples"] == 1000
     assert "seconds" not in spec
     assert "iterations" not in spec
@@ -247,7 +246,7 @@ def test_spec_version_keeps_the_default_cache_name():
     assert spec_version({"kind": "ismcts", "label": "gen_003"}) == "gen_003-line-one"
     assert (
         spec_version(
-            {"kind": "ismcts", "label": "gen_003", "review_line_limit": 10_000, "bar_samples": 1000}
+            {"kind": "ismcts", "label": "gen_003", "imagined_games_per_card_limit": 10_000, "bar_samples": 1000}
         )
         == "gen_003-line-one"
     )
@@ -255,7 +254,7 @@ def test_spec_version_keeps_the_default_cache_name():
 
 def test_spec_version_includes_a_changed_budget():
     assert (
-        spec_version({"kind": "guided", "label": "gen_003", "review_line_limit": 50_000})
+        spec_version({"kind": "guided", "label": "gen_003", "imagined_games_per_card_limit": 50_000})
         == "gen_003-line-one-50000-1000"
     )
     assert spec_version({"kind": "guided", "label": "gen_003", "bar_samples": 40}) == "gen_003-line-one-10000-40"
@@ -375,7 +374,7 @@ def test_score_snapshot_streams_until_the_cap():
 def test_server_rejects_a_budget_below_one():
     from server.__main__ import main
 
-    with pytest.raises(SystemExit, match="review line limit"):
-        main(["--no-bot", "--review-line-limit", "0"])
+    with pytest.raises(SystemExit, match="imagined games per card limit"):
+        main(["--no-bot", "--imagined-games-per-card-limit", "0"])
     with pytest.raises(SystemExit, match="bar sample count"):
         main(["--no-bot", "--bar-samples", "0"])

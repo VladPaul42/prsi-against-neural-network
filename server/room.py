@@ -10,16 +10,14 @@ them; changing the mode starts a new match with a fresh score):
 2. The host against the bot. No hints or evaluations. The bot thinks for
    its time limit, and also stops at the imagined-game cap. Hitting the cap
    does not play the card early.
-3. The friend against the bot, which sits in the host's seat. The host
-   watches that seat: its hand and the bot's evaluation panel, and confirms
-   each of the bot's moves. The bot searches until then, or until its
-   imagined-game cap, and only plays once the host confirms. The think
-   clock does not apply.
-4. The bot against itself. The host watches both seats and both panels,
+3. The bot against itself. The host watches both seats and both panels,
    plus a win-chance bar for the bottom seat. The bar updates as finishes
    complete, up to the sample cap, and starts again when the position
    changes. Each bot uses the same time limit and imagined-game cap as
    "Me vs the bot". The next game starts when the host asks for it.
+
+A room can offer a subset of these. The website uses all three and starts
+on mode 1. The desktop app uses modes 2 and 3 and starts on mode 2.
 
 Bot hands and panels are sent only to the host's sockets.
 """
@@ -40,12 +38,11 @@ from server.players import HumanPlayer, Player
 
 log = logging.getLogger("prsi.server")
 
-MODES = (1, 2, 3, 4)
+MODES = (1, 2, 3)
 MODE_NAMES = {
     1: "Me vs my friend",
     2: "Me vs the bot",
-    3: "My friend vs the bot",
-    4: "Bot vs bot",
+    3: "Bot vs bot",
 }
 
 
@@ -67,13 +64,21 @@ class Room:
         bot_factory=None,
         bot_note: str = "",
         bot_spec: dict | None = None,
+        modes: tuple[int, ...] | None = None,
+        mode: int = 1,
     ):
         self.code = code.strip().upper()
         self.games_dir = Path(games_dir)
         self.seats: list[Player | None] = [None, None]
         self.spectators: list[tuple[object, int]] = []
         self.humans: list[HumanPlayer] = []
-        self.mode = 1
+        allowed = tuple(MODES if modes is None else modes)
+        if not allowed or any(item not in MODE_NAMES for item in allowed):
+            raise ValueError("Unknown game mode.")
+        if mode not in allowed:
+            raise ValueError("The starting mode is not available.")
+        self.modes = allowed
+        self.mode = mode
         self.host_token = host_token or secrets.token_urlsafe(18)
         # bot_factory(seat, on_panel) -> Player. None means no bot is available.
         self.bot_factory = bot_factory
@@ -94,11 +99,6 @@ class Room:
         self._lock = asyncio.Lock()
         self._rematch_event = asyncio.Event()
         self._task: asyncio.Task | None = None
-        # Move id of the bot turn the host may confirm, and the token of that
-        # turn. The token keeps a cancelled game from clearing the next one.
-        self._confirm_move_id: int | None = None
-        self._confirm_token = 0
-        self._confirm_token_open: int | None = None
         # The live bar scores one position at a time and publishes a running
         # mean until the sample cap. ``_bar_epoch`` changes with each deal so
         # a late score cannot land on the next game. ``_bar_stop`` abandons
@@ -152,11 +152,9 @@ class Room:
                 if self.mode == 1 and len(self.humans) >= 2:
                     return None, "Room is full."
             else:
-                if self.mode in (2, 4):
+                if self.mode in (2, 3):
                     return None, "The host is playing against the bot right now. Try again later."
-                if self.mode == 1 and len(self.humans) >= 2:
-                    return None, "Room is full."
-                if self.mode == 3 and self._friends():
+                if len(self.humans) >= 2:
                     return None, "Room is full."
             player = HumanPlayer(clean_name(name, f"Player {len(self.humans) + 1}"), -1)
             player.is_host = is_host
@@ -178,7 +176,6 @@ class Room:
         """Put people and bots in seats for the current mode."""
         mode = self.mode
         host = self.host()
-        friends = self._friends()
         new: list[Player | None] = [None, None]
 
         def place(player: HumanPlayer, prefer: int) -> None:
@@ -194,15 +191,6 @@ class Room:
                 place(host, host.home_seat)
             bot_seat = 1 if new[1] is None else 0
             new[bot_seat] = self._bot_locked(bot_seat)
-        elif mode == 3:
-            if friends:
-                place(friends[0], friends[0].home_seat)
-            if new[0] is None and new[1] is None:
-                prefer = host.home_seat if host is not None and host.home_seat in (0, 1) else 0
-                bot_seat = prefer
-            else:
-                bot_seat = 0 if new[0] is None else 1
-            new[bot_seat] = self._bot_locked(bot_seat)
         else:
             new = [self._bot_locked(0), self._bot_locked(1)]
         for player in self.humans:
@@ -214,17 +202,12 @@ class Room:
         bot = self.bots.get(seat)
         if bot is None:
             bot = self.bot_factory(seat, self._on_panel)
-        if hasattr(bot, "confirm_moves"):
-            # Bots are reused across modes. Only the friend's game waits.
-            bot.confirm_moves = self.mode == 3
-        bot.name = ("Bot A", "Bot B")[seat] if self.mode == 4 else "Bot"
+        bot.name = ("Bot A", "Bot B")[seat] if self.mode == 3 else "Bot"
         return bot
 
     def watched_seats(self) -> list[int]:
         """Seats the host watches as a spectator in this mode."""
         if self.mode == 3:
-            return [seat for seat, player in enumerate(self.seats) if player is not None and not isinstance(player, HumanPlayer)]
-        if self.mode == 4:
             return [0, 1]
         return []
 
@@ -233,7 +216,7 @@ class Room:
     async def set_mode(self, player: HumanPlayer, mode: object) -> str | None:
         if not getattr(player, "is_host", False):
             return "Only the host can change the game mode."
-        if mode not in MODES:
+        if mode not in self.modes:
             return "Unknown game mode."
         if mode != 1 and self.bot_factory is None:
             return "The bot is not available."
@@ -252,8 +235,6 @@ class Room:
             self.rematch = [False, False]
             self.next_starter = None
             self.panels = {}
-            self._confirm_move_id = None
-            self._confirm_token_open = None
             self._stop_bar_locked()
             self._bar_epoch += 1
             self._bar_key = None
@@ -265,25 +246,6 @@ class Room:
             self._arrange_locked()
             self._ensure_task_locked()
         await self.publish()
-        return None
-
-    async def confirm_move(self, player: HumanPlayer, move: object) -> str | None:
-        """Host accepts the bot's current move in "My friend vs the bot"."""
-        if not getattr(player, "is_host", False):
-            return "Only the host can confirm the bot's move."
-        if self.mode != 3:
-            return "The bot is not waiting for confirmation."
-        if type(move) is not int:
-            return "That confirmation is out of date."
-        async with self._lock:
-            if self._confirm_move_id is None or self.game is None:
-                return "The bot is not choosing a move."
-            if move != self._confirm_move_id:
-                return "That confirmation is out of date."
-            bot = self.seats[self.game.current]
-            if not getattr(bot, "confirm_moves", False) or not hasattr(bot, "confirm"):
-                return "The bot is not choosing a move."
-            bot.confirm()
         return None
 
     async def next_game(self, player: HumanPlayer) -> str | None:
@@ -323,8 +285,6 @@ class Room:
             self.phase = "waiting"
             self.rematch = [False, False]
             self.panels = {}
-            self._confirm_move_id = None
-            self._confirm_token_open = None
             self._stop_bar_locked()
             self._bar_epoch += 1
             self._bar_key = None
@@ -335,7 +295,7 @@ class Room:
             # Wake a loop that is sitting between hands so it can notice the
             # table is no longer waiting for a rematch.
             self._rematch_event.set()
-            if self.mode in (1, 3):
+            if self.mode == 1:
                 self._queue_toast_locked(
                     self._friends(),
                     "The host reset the score and dealt a new hand.",
@@ -351,9 +311,9 @@ class Room:
         return None
 
     async def resign(self, player: HumanPlayer) -> str | None:
-        """The caller's seat loses this hand. In friend-vs-bot, the host resigns the bot."""
+        """The caller's seat loses this hand."""
         async with self._lock:
-            if self.mode == 4:
+            if self.mode == 3:
                 return "Nobody is playing this seat."
             if self.phase == "over" or (self.game is not None and self.game.is_over):
                 return "The hand is already over."
@@ -366,10 +326,7 @@ class Room:
                 return "The hand is already over."
             self.game.concede(loser)
             seated = self.seats[loser]
-            if isinstance(seated, HumanPlayer):
-                text = f"{seated.name} resigned."
-            else:
-                text = "The bot resigned."
+            text = f"{seated.name} resigned."
             others = [human for human in self.humans if human is not player]
             self._queue_toast_locked(others, text)
             self._turn_halt.set()
@@ -378,10 +335,6 @@ class Room:
     def _resign_seat_locked(self, player: HumanPlayer) -> int | str:
         if player.seat in (0, 1) and self.seats[player.seat] is player:
             return player.seat
-        if getattr(player, "is_host", False) and self.mode == 3 and player.seat == -1:
-            for seat, seated in enumerate(self.seats):
-                if seated is not None and not isinstance(seated, HumanPlayer):
-                    return seat
         return "You are watching this game."
 
     async def submit_action(self, seat: int, action: int, move: int) -> str | None:
@@ -460,15 +413,9 @@ class Room:
         """
         while opened is not None:
             seat, player, view, gen, game = opened
-            token = self._confirm_token
             action = await self._take_action(player, view)
             stepped = False
             async with self._lock:
-                # This decision is over. A late click must not confirm the next
-                # turn, and a cancelled game must not clear the new one's token.
-                if self._confirm_token_open == token:
-                    self._confirm_move_id = None
-                    self._confirm_token_open = None
                 if self.game is not game or self._deal_gen != gen or self.phase != "playing":
                     return False
                 if action is None and not self.game.is_over:
@@ -559,16 +506,8 @@ class Room:
         player = self.seats[seat]
         assert player is not None
         self.move_id += 1
-        self._confirm_token += 1
         if isinstance(player, HumanPlayer):
             player.expected_token = self.move_id
-        if getattr(player, "confirm_moves", False) and hasattr(player, "begin_turn"):
-            player.begin_turn()
-            self._confirm_move_id = self.move_id
-            self._confirm_token_open = self._confirm_token
-        else:
-            self._confirm_move_id = None
-            self._confirm_token_open = None
         view = self.game.observation(seat)
         return seat, player, view, self._deal_gen, self.game
 
@@ -577,7 +516,7 @@ class Room:
             return
         # The finished cards are a new position. A new move id keeps a score
         # of the position before the last play from filling the final bar.
-        if self.mode == 4:
+        if self.mode == 3:
             self.move_id += 1
         winner = self.game.result["winner"] if self.game.result else None
         if winner is None:
@@ -587,8 +526,8 @@ class Room:
         self.next_starter = 1 - self.game.starting_player
         self._save_record_locked()
         self.phase = "over"
-        if self.mode in (2, 3):
-            # The bot always wants a rematch; in mode 4 the host decides.
+        if self.mode == 2:
+            # The bot always wants a rematch; in bot vs bot the host decides.
             for seat in self.bots:
                 self.rematch[seat] = True
 
@@ -696,7 +635,7 @@ class Room:
         Called once per plan, while the room lock is held. The same position
         is not scored twice; a later plan for it reuses the chance already found.
         """
-        if self.mode != 4 or self.game is None or not self.bot_spec:
+        if self.mode != 3 or self.game is None or not self.bot_spec:
             return None
         key = (self._bar_epoch, len(self.game.actions), self.game.is_over)
         if key == self._bar_key:
@@ -728,14 +667,14 @@ class Room:
 
     def _attach_bar(self, deliveries: list, payload: dict) -> None:
         for _ws, message, _owner in deliveries:
-            if message.get("spectating") and message.get("mode") == 4:
+            if message.get("spectating") and message.get("mode") == 3:
                 message["bar"] = dict(payload)
 
     def _host_fields_locked(self) -> dict:
         return {
             "host": True,
             "mode": self.mode,
-            "modes": [{"id": mode, "name": MODE_NAMES[mode]} for mode in MODES],
+            "modes": [{"id": mode, "name": MODE_NAMES[mode]} for mode in self.modes],
             "bot_available": self.bot_factory is not None,
             "bot_note": self.bot_note,
         }
@@ -832,7 +771,7 @@ class Room:
     def _bar_still_locked(self, epoch: int, move: int) -> bool:
         """True while ``move`` is still the position on the table."""
         return (
-            self.mode == 4
+            self.mode == 3
             and self._bar_epoch == epoch
             and self.move_id == move
             and self._bar_latest is None
@@ -860,7 +799,7 @@ class Room:
                 async with self._lock:
                     request = self._bar_latest
                     self._bar_latest = None
-                    if request is None or self.mode != 4:
+                    if request is None or self.mode != 3:
                         self._bar_running = False
                         return
                     move = request["move"]
@@ -893,7 +832,7 @@ class Room:
                         epoch, move, result["chance"], result["samples"], result["cap"], spec
                     )
                 async with self._lock:
-                    if self._bar_latest is None or self.mode != 4:
+                    if self._bar_latest is None or self.mode != 3:
                         self._bar_running = False
                         return
         except Exception:

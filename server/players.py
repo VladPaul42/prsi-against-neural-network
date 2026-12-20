@@ -2,8 +2,8 @@
 
 A person connected through a websocket is a ``HumanPlayer``. The bot
 (``server.bot.BotPlayer``) is another ``Player``: it is given the same view
-and returns an action number. When the bot plays the host's side, the host's
-browser watches that seat; the friend never receives it.
+and returns an action number. In bot vs bot the host watches both seats.
+A benched friend receives neither hand.
 """
 
 from __future__ import annotations

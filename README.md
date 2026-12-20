@@ -32,29 +32,27 @@ Each player is dealt 6 cards. One card is turned up. That opening card has no ef
 
 ## The table
 
-You play in a browser. Your cards are at the bottom. The other hand is face down across the table. Between you sit the draw pile and the discard. Recent moves stay along one side of the page. When you play an Over, the page asks you to name the suit.
+The table opens in its own window, and also in a browser. Your cards are at the bottom. The other hand is face down across the table. Between you sit the draw pile and the discard. Recent moves stay along one side of the page. When you play an Over, the page asks you to name the suit.
 
-The person who starts the room is the host. A friend joins with a room code. The host chooses who sits down.
+![Playing the bot, at the opening deal](<Project media/me-vs-the-bot.png>)
 
-![Playing the bot, after it stood](<Project media/me-vs-the-bot.jpg>)
+This is a game against the bot, just dealt. The Bells 8 is the opening card, and each seat holds six cards. It is this seat's turn. This seat sees its own cards. The bot's hand stays hidden.
 
-This is a game against the bot. The Ace of Bells has been stood, and it is this seat's turn, with three cards left. This seat sees its own cards. The bot's hand stays on the host's machine.
+The desktop app has two seats: you against the bot, or both seats the bot. In the browser a friend can also join with a room code. The person who starts the room is the host.
 
-There are four ways to take a seat. Two people can play, and the bot stays out. You can play the bot yourself. A friend can play the bot while you watch its hand and the lines it is trying, and confirm each of its moves before they land. Or both seats can be the bot, and you watch.
+![Both bots, with the search and the win-chance bar](<Project media/bot-vs-bot.png>)
 
-![Both bots, with the search and the win-chance bar](<Project media/bot-vs-bot.jpg>)
+Both hands are on the table here, and so is the search. Bot B is to move. The lines are the cards it is trying. The bar beside them is the same position with both hands known.
 
-Both hands are on the table here, and so is the search. Bot A has the Hearts 7 and the Hearts 8 in hand, and the Acorns Over is still among them. Bot B drew on the Acorns 8, so there is a good chance it holds no 8. Playing the Hearts 8 changes the suit to Hearts, which is better than spending the Acorns Over to name that suit.
+When a game ends, it is written down. The review page steps through the moves, and can score every one of them. A saved game can be deleted from that list.
 
-When a game ends, it is written down on the machine running the server. The host can open it again, step through the moves, and ask the page to analyze every one of them.
+![Review of a saved game, at the Hearts 7](<Project media/review.png>)
 
-![Review of the same game, at the Hearts 8](<Project media/review.jpg>)
+This is a saved bot-versus-bot game, stepped to move 9 of 15. Bot A played the Hearts 7. The lines are Bot A's own view: that card at 70%. The bar beside them is the same position with both hands known, at 81%.
 
-This is that game, opened again and stepped to the same decision. The lines are Bot A's own view, each tried 10,000 times: the Hearts 8, which was played, at 41%. The bar beside them is the same position with both hands known, at 58%.
+![Win-chance chart for that game](<Project media/review-chart.png>)
 
-![Win-chance chart for that game](<Project media/review-chart.jpg>)
-
-The same review, further down the page, at move 13 of 24. The solid lines are each player's own estimate, from the cards that player could see. The dashed lines are the same positions with both hands known. The lower chart is how far those estimates sat from that. Below zero, that player was short of the chances the cards held.
+The same review, further down the page, at that move. The solid lines are each player's own estimate. The dashed lines are the same positions with both hands known. The lower chart is how far those estimates sat from that.
 
 ## The original idea
 
@@ -154,6 +152,15 @@ Python 3.10 or newer.
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
+.\.venv\Scripts\python -m pip install pywebview
+.\.venv\Scripts\python prsi-desktop/main.py
+```
+
+The window needs the Microsoft Edge WebView2 Runtime. Settings holds your name, the think time, the imagined-games limits, and the win-chance samples.
+
+To play a friend, start the browser table instead:
+
+```powershell
 .\.venv\Scripts\python -m server
 ```
 
@@ -175,14 +182,13 @@ They open the ngrok address, enter the code, and join. The host link stays on yo
 
 | Mode | Who plays |
 | --- | --- |
-| Me vs my friend | Two people. The bot stays out. |
+| Me vs my friend | Browser only. Two people. The bot stays out. |
 | Me vs the bot | You play. The bot thinks, then plays. You do not see its search. |
-| My friend vs the bot | Your friend plays the bot. You see the bot's hand and its search, and you confirm each of its moves. |
 | Bot vs bot | You watch both seats, both searches, and a win-chance bar. |
 
-The bot thinks for 5 seconds a move, and also stops if it reaches 100,000 imagined games. Hitting that cap does not play the card early. In "My friend vs the bot" the clock does not apply: the bot searches until you confirm.
+The bot thinks for 5 seconds a move, and also stops if it reaches the imagined games limit of 100,000. Hitting that cap does not play the card early.
 
-Saved games are written to `games/` on the machine running the server. The host link's review page steps through them and, when you ask, scores every move.
+Saved games are written to `games/`. The review page steps through them and, when you ask, scores every move. A saved game can be deleted.
 
 ```powershell
 .\.venv\Scripts\python -m pytest
@@ -196,9 +202,10 @@ The league tests need the training packages as well: `pip install -r requirement
 prsi/            the rules
 bot/             the tracker, the search, the network, the league
 server/          the table
-static/          the browser, the type, the card faces
+static/          the browser, the type, the card faces, the icon
+prsi-desktop/    the window, the settings, the installer
 runs/league/     generation 7, and the settings that trained it
-design elements/ the table texture
+design elements/ the table texture and the pomegranate icon
 Project media/   the recording, the screenshots, the charts
 ```
 

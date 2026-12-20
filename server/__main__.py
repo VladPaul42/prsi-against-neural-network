@@ -11,7 +11,7 @@ from pathlib import Path
 import uvicorn
 
 from server.app import create_app
-from server.review import EVAL_SAMPLES, REVIEW_LINE_LIMIT
+from server.review import EVAL_SAMPLES, IMAGINED_GAMES_PER_CARD_LIMIT
 from server.room import Room
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,19 +37,17 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--think", type=float, default=5.0, help="Seconds the bot thinks per move.")
     parser.add_argument(
-        "--search-limit",
+        "--imagined-games-limit",
         type=int,
         default=100_000,
         help="Most imagined games a bot will search on one move. "
-        'In "Me vs the bot" and "Bot vs bot" the card is played when --think '
-        "elapses; if this cap is reached first the bot waits out the rest of "
-        'that time. In "My friend vs the bot" the card is played when the host '
-        "confirms.",
+        "The card is played when --think elapses; if this cap is reached "
+        "first the bot waits out the rest of that time.",
     )
     parser.add_argument(
-        "--review-line-limit",
+        "--imagined-games-per-card-limit",
         type=int,
-        default=REVIEW_LINE_LIMIT,
+        default=IMAGINED_GAMES_PER_CARD_LIMIT,
         help="Imagined games the saved-game review gives each legal card.",
     )
     parser.add_argument(
@@ -62,8 +60,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--no-bot", action="store_true", help="Two-player games only.")
     args = parser.parse_args(argv)
-    if args.review_line_limit < 1:
-        raise SystemExit("The review line limit must be at least 1.")
+    if args.imagined_games_per_card_limit < 1:
+        raise SystemExit("The imagined games per card limit must be at least 1.")
     if args.bar_samples < 1:
         raise SystemExit("The bar sample count must be at least 1.")
     raw = args.code or os.environ.get("PRSI_ROOM_CODE") or _generate_code()
@@ -74,15 +72,15 @@ def main(argv: list[str] | None = None) -> None:
     if not args.no_bot:
         from server.bot import BotPlayer, choose_bot, warm_up
 
-        if args.search_limit < 1:
-            raise SystemExit("The search limit must be at least 1.")
+        if args.imagined_games_limit < 1:
+            raise SystemExit("The imagined games limit must be at least 1.")
         spec, bot_note = choose_bot(args.network, args.think)
-        spec["review_line_limit"] = args.review_line_limit
+        spec["imagined_games_per_card_limit"] = args.imagined_games_per_card_limit
         spec["bar_samples"] = args.bar_samples
 
         def bot_factory(seat, on_panel):
             bot = BotPlayer(seat, spec, on_panel)
-            bot.search_limit = args.search_limit
+            bot.imagined_games_limit = args.imagined_games_limit
             return bot
 
         warm_up(spec)

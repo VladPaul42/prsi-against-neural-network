@@ -1,4 +1,10 @@
 .venv/
+prsi-desktop/settings.json
+prsi-desktop/prsi.log
+prsi-desktop/build/
+prsi-desktop/dist/
+prsi-desktop/Prší Setup.exe
+prsi-desktop/installer-stage/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -21,6 +27,7 @@ runs/league/gen_007/model.pt
 
 design elements/*
 !design elements/table-texture.png
+!design elements/app-icon.png
 training_initiation/
 training_visualizations/
 fog_of_war_estimation/

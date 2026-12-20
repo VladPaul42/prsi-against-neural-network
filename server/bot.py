@@ -16,7 +16,6 @@ import logging
 import multiprocessing as mp
 import queue as queue_module
 import secrets
-import threading
 from pathlib import Path
 
 from server.players import Player
@@ -106,36 +105,12 @@ def _load(spec: dict):
     return True
 
 
-def _follow(stop):
-    """A process-local event that mirrors ``stop``.
-
-    ``stop`` is a manager event, so the search can pass it between processes.
-    Checking that proxy on every iteration would be a round trip; one waiting
-    thread copies it into a local event instead.
-    """
-    local = threading.Event()
-    if stop.is_set():
-        local.set()
-        return local
-
-    def watch() -> None:
-        try:
-            stop.wait()
-        except (EOFError, OSError, BrokenPipeError):
-            return
-        local.set()
-
-    threading.Thread(target=watch, daemon=True).start()
-    return local
-
-
 def think(
     spec: dict,
     view: dict,
     seed: int,
     progress_queue,
     decision: int,
-    stop=None,
     iterations: int | None = None,
     seconds: float | None = None,
 ) -> dict:
@@ -143,9 +118,7 @@ def think(
 
     ``iterations`` is the imagined-game cap. ``seconds``, when also given, is
     the think clock; the search stops when either limit is reached. The caller
-    waits out any time left on the clock. ``stop`` (an event with ``is_set``)
-    ends the search early; the panel then describes whatever was found,
-    including when no imagined game has finished yet.
+    waits out any time left on the clock.
     """
     import json
 
@@ -165,8 +138,6 @@ def think(
             pass
 
     kwargs = {}
-    if stop is not None:
-        kwargs["stop"] = _follow(stop)
     if iterations is not None:
         kwargs["iterations"] = iterations
     if seconds is not None:
@@ -220,16 +191,13 @@ def make_panel(stats: dict, state, view: dict, final: bool) -> dict:
 class BotPlayer(Player):
     """A seat played by the bot. ``on_panel(seat, panel)`` receives progress.
 
-    Every move stops at ``search_limit`` imagined games. In "My friend vs the
-    bot", ``confirm_moves`` is set: the search also stops when the host calls
-    ``confirm``, and the move is played only after that. In the other bot
-    modes the think clock still decides when the card is played. If the cap
-    is reached first, the finished evaluation is published and the bot waits
-    out the rest of the clock.
+    Every move stops at ``imagined_games_limit`` imagined games. The think clock
+    decides when the card is played. If the cap is reached first, the finished
+    evaluation is published and the bot waits out the rest of the clock.
     """
 
     _decisions = itertools.count(1)
-    SEARCH_LIMIT = 100_000
+    IMAGINED_GAMES_LIMIT = 100_000
 
     def __init__(self, seat: int, spec: dict, on_panel=None):
         self.seat = seat
@@ -239,27 +207,8 @@ class BotPlayer(Player):
         self.on_panel = on_panel
         self._queue = None
         self.thinking = False
-        self.confirm_moves = False
-        self.search_limit = self.SEARCH_LIMIT
-        self.awaiting_confirm = False
-        self._turn_confirmed = False
-        self._stop = None
-        self._confirm: asyncio.Event | None = None
+        self.imagined_games_limit = self.IMAGINED_GAMES_LIMIT
         self._choice = None
-
-    def begin_turn(self) -> None:
-        """A new turn is armed. A confirm from the previous turn does not count."""
-        self._turn_confirmed = False
-
-    def confirm(self) -> None:
-        """The host accepts the move. Safe to call before thinking has started."""
-        self._turn_confirmed = True
-        stop = self._stop
-        if stop is not None:
-            stop.set()
-        event = self._confirm
-        if event is not None:
-            event.set()
 
     def describe(self) -> dict:
         info = {"kind": "bot", "name": self.name, "engine": self.spec["kind"]}
@@ -275,35 +224,17 @@ class BotPlayer(Player):
         progress_queue = self._queue
         await loop.run_in_executor(None, _drain, progress_queue)
         seed = secrets.randbits(48)
-        # Lets a cancelled turn's cleanup leave the next turn's stop event alone.
+        # A cancelled turn's cleanup must not clear the next turn's flag.
         call = object()
         self._choice = call
-        stop = None
-        event = None
-        iterations = self.search_limit
-        # The friend's game has no clock: the host's confirm releases the move.
-        seconds = None if self.confirm_moves else self.spec.get("seconds")
-        if self.confirm_moves:
-            # A manager event can cross into the worker. A raw event cannot:
-            # the pool passes arguments through a queue, not by inheritance.
-            # Created before the worker starts, so a confirm that arrived as
-            # the turn opened (or during the drain above) is not missed.
-            stop = manager().Event()
-            event = asyncio.Event()
-            self._stop = stop
-            self._confirm = event
-            self.awaiting_confirm = True
-            if self._turn_confirmed:
-                stop.set()
-                event.set()
+        iterations = self.imagined_games_limit
+        seconds = self.spec.get("seconds")
         future = loop.run_in_executor(
-            executor(), think, self.spec, view, seed, progress_queue, decision, stop, iterations, seconds
+            executor(), think, self.spec, view, seed, progress_queue, decision, iterations, seconds
         )
         self.thinking = True
         try:
             while not future.done():
-                if stop is not None and self._turn_confirmed:
-                    stop.set()
                 await asyncio.wait({future}, timeout=0.2)
                 latest = await loop.run_in_executor(None, _latest, progress_queue, decision)
                 if latest is not None and self.on_panel is not None and not future.done():
@@ -313,17 +244,7 @@ class BotPlayer(Player):
             except Exception:
                 log.exception("The bot failed to think; playing the first legal move.")
                 return legal[0]
-            if stop is not None and not self._turn_confirmed:
-                paused = dict(panel)
-                paused["final"] = False
-                paused["paused"] = True
-                if self.on_panel is not None:
-                    await self.on_panel(self.seat, paused)
-                await event.wait()
-                panel = dict(panel)
-                panel["final"] = True
-                panel["paused"] = False
-            elif seconds:
+            if seconds:
                 remain = float(seconds) - float(panel.get("seconds") or 0.0)
                 if remain > 0:
                     # The search is finished. Publish that panel now, then
@@ -335,15 +256,8 @@ class BotPlayer(Player):
                     if delay > 0:
                         await asyncio.sleep(delay)
         finally:
-            if stop is not None:
-                stop.set()
             if self._choice is call:
                 self.thinking = False
-                self.awaiting_confirm = False
-                if self._stop is stop:
-                    self._stop = None
-                if self._confirm is event:
-                    self._confirm = None
         if self.on_panel is not None:
             await self.on_panel(self.seat, panel)
         action = panel["action"]

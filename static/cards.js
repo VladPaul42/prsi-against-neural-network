@@ -161,14 +161,17 @@
     watch: watch
   };
 
-  // How far a side rail reaches in from the screen edge. A hidden rail
-  // reaches nothing. The wider rail decides both sides, so the cards stay
-  // on the center of the window and still clear the panel.
-  function railReach(rail, stageRect) {
-    if (!rail) return 0;
+  var MARGIN_X = 12;
+  var MARGIN_Y = 14;
+  var HAND_COUNT = 5;
+  var MIDDLE_SPAN = 1 + 0.65 + 1.36;
+
+  function railBox(rail) {
+    if (!rail) return null;
     var style = window.getComputedStyle(rail);
-    if (style.display === "none" || style.position !== "absolute") return 0;
+    if (style.display === "none" || style.position !== "absolute") return null;
     var rect = rail.getBoundingClientRect();
+    if (rect.width < 1 && rect.height < 1) return null;
     var left = rect.left;
     var right = rect.right;
     var fold = rail.querySelector(".fold");
@@ -179,21 +182,88 @@
         right = Math.max(right, foldRect.right);
       }
     }
-    var fromLeft = right - stageRect.left;
-    var fromRight = stageRect.right - left;
-    var onLeft = (left + right) / 2 < (stageRect.left + stageRect.right) / 2;
-    return Math.max(0, onLeft ? fromLeft : fromRight);
+    return { left: left, right: right, mid: (left + right) / 2 };
   }
 
-  function safeWidth(stage) {
-    if (window.innerWidth <= 800) return stage.clientWidth;
+  // The open table between the side panels, including their fold buttons.
+  function playGap(stage) {
     var stageRect = stage.getBoundingClientRect();
-    var inset = 0;
+    var leftEdge = stageRect.left;
+    var rightEdge = stageRect.right;
+    var mid = (stageRect.left + stageRect.right) / 2;
     stage.querySelectorAll(".rail").forEach(function (rail) {
-      var reach = railReach(rail, stageRect);
-      if (reach > inset) inset = reach;
+      var box = railBox(rail);
+      if (!box) return;
+      if (box.mid < mid) leftEdge = Math.max(leftEdge, box.right);
+      else rightEdge = Math.min(rightEdge, box.left);
     });
-    return Math.max(160, stageRect.width - 2 * inset);
+    var left = leftEdge - stageRect.left + MARGIN_X;
+    var width = rightEdge - leftEdge - 2 * MARGIN_X;
+    if (width < 160) {
+      left = Math.max(0, (stageRect.width - 160) / 2);
+      width = Math.min(160, stageRect.width);
+    }
+    return { left: left, width: width };
+  }
+
+  function overlapSpan(count) {
+    if (count <= 1) return 1;
+    return 1 + (count - 1) * 0.5;
+  }
+
+  function widthCap(root, width) {
+    var count = HAND_COUNT;
+    root.querySelectorAll(".backs:not(.open)").forEach(function (row) {
+      count = Math.max(count, row.querySelectorAll(".card").length);
+    });
+    var span = Math.max(overlapSpan(count), MIDDLE_SPAN);
+    return width / span;
+  }
+
+  function reviewReserve(gameView) {
+    var style = window.getComputedStyle(gameView);
+    var reserved = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    var gap = parseFloat(style.rowGap || style.gap) || 0;
+    Array.prototype.forEach.call(gameView.children, function (child) {
+      if (
+        child.classList.contains("review-board") ||
+        child.classList.contains("review-charts") ||
+        child.classList.contains("hidden")
+      ) return;
+      if (window.getComputedStyle(child).display === "none") return;
+      reserved += child.getBoundingClientRect().height + gap;
+    });
+    return reserved;
+  }
+
+  function boardNode(root, center) {
+    if (center) {
+      var playBoard = root.querySelector("#board");
+      if (playBoard && !playBoard.classList.contains("hidden")) return playBoard;
+      return null;
+    }
+    var reviewBoard = root.querySelector(".review-board");
+    var gameView = root.querySelector(".game-view");
+    if (!reviewBoard || !gameView || gameView.classList.contains("hidden")) return null;
+    return reviewBoard;
+  }
+
+  function largestCard(root, boardEl, available, maxCard) {
+    var lo = 64;
+    var hi = Math.max(64, Math.floor(maxCard));
+    var best = 64;
+    while (lo <= hi) {
+      var mid = Math.floor((lo + hi) / 2);
+      root.style.setProperty("--card-w", mid + "px");
+      var height = boardEl.getBoundingClientRect().height;
+      if (height <= available) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return best;
   }
 
   function bindFolds(root) {
@@ -216,25 +286,36 @@
 
   // Grow the cards to the size of a normal five-card hand. A longer hand scrolls.
   function fit(root) {
-    if (!root) return;
+    if (!root || root.dataset.fitting) return;
     var stage = root.querySelector(".play-stage") || root.querySelector(".review-layout");
     var center = root.querySelector(".play-center");
     var board = center || root.querySelector(".game-view");
     if (!stage || !board) return;
     var narrow = window.innerWidth <= 800;
-    var width = narrow ? stage.clientWidth : safeWidth(stage);
+    var gap = narrow ? { left: 0, width: stage.clientWidth } : playGap(stage);
+    var width = gap.width;
     var height = narrow ? board.clientHeight : stage.clientHeight;
     if (width < 80 || height < 120) return;
-    var count = 5;
-    var gap = narrow ? 8 : 14;
-    var byWidth = (width - 40 - gap * (count - 1)) / count;
-    var chrome = center ? 168 : 196;
-    var byHeight = (height - chrome) / 4.46;
-    var card = Math.floor(Math.min(byWidth, byHeight, narrow ? 124 : 176));
-    if (!(card > 64)) card = 64;
-    root.style.setProperty("--card-w", Math.round(card) + "px");
-    root.style.setProperty("--safe", Math.round(width) + "px");
-    syncBars(root);
+    root.dataset.fitting = "1";
+    try {
+      root.style.setProperty("--play-left", Math.round(gap.left) + "px");
+      root.style.setProperty("--safe", Math.round(width) + "px");
+      var maxCard = widthCap(root, width);
+      if (narrow) maxCard = Math.min(maxCard, 124);
+      var card = Math.floor(maxCard);
+      var measure = boardNode(root, center);
+      if (!narrow && measure) {
+        var available = center
+          ? stage.clientHeight - 2 * MARGIN_Y
+          : board.clientHeight - reviewReserve(board) - 2 * MARGIN_Y;
+        if (available > 80) card = largestCard(root, measure, available, maxCard);
+      }
+      if (!(card > 64)) card = 64;
+      root.style.setProperty("--card-w", Math.round(card) + "px");
+      syncBars(root);
+    } finally {
+      delete root.dataset.fitting;
+    }
   }
 
   function thumbBox(row, bar) {

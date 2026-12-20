@@ -2,14 +2,12 @@
 
 import asyncio
 import concurrent.futures
-import json
 import time
 
 import pytest
 from fastapi.testclient import TestClient
 
-from prsi.cards import full_deck
-from prsi.record import load_record, replay
+from prsi.record import load_record
 from server import bot as server_bot
 from server.app import create_app
 from server.bot import BotPlayer
@@ -39,37 +37,11 @@ def make_room(tmp_path, spec=FAST_BOT) -> Room:
         # The live cap defaults to 100000. Tests that name an iteration budget
         # use that as the cap, so a game does not imagine a hundred thousand deals.
         if spec.get("iterations"):
-            bot.search_limit = spec["iterations"]
+            bot.imagined_games_limit = spec["iterations"]
         return bot
 
     return Room("TEST01", tmp_path, host_token="secret-host", bot_factory=factory,
                 bot_note="test bot", bot_spec=spec)
-
-
-def public_names(view):
-    names = {card["name"] for card in view["hand"]}
-    if view["top_card"]:
-        names.add(view["top_card"]["name"])
-    names.update(card["name"] for card in view["played"])
-    for event in view["log"]:
-        card = event.get("card")
-        if card:
-            names.add(card["name"])
-    return names
-
-
-def assert_friend_sees_only_their_seat(messages, seat):
-    deck = [card.name for card in full_deck()]
-    for message in messages:
-        assert message.get("type") != "panel", "the friend received a bot panel"
-        assert not message.get("spectating")
-        assert "panel" not in message and "host" not in message
-        if message.get("type") != "state" or message.get("phase") == "waiting":
-            continue
-        assert message["seat"] == seat
-        blob = json.dumps(message)
-        public = public_names(message["view"])
-        assert [name for name in deck if name in blob and name not in public] == []
 
 
 async def pump(room, humans, games=1, timeout=120.0):
@@ -82,54 +54,16 @@ async def pump(room, humans, games=1, timeout=120.0):
         game = room.game
         if room.phase == "playing" and game is not None and not game.is_over:
             player = room.seats[game.current]
-            if isinstance(player, BotPlayer) and player.confirm_moves:
-                host = room.host()
-                if host is not None:
-                    await room.confirm_move(host, room.move_id)
-            elif player in humans and player.expected_token:
+            if player in humans and player.expected_token:
                 player.submit(game.legal_actions()[0], player.expected_token)
         await asyncio.sleep(0.01)
-
-
-async def _mode3_scenario(tmp_path):
-    room = make_room(tmp_path)
-    host_ws, friend_ws = FakeSocket(), FakeSocket()
-    host, err = await room.join("Host", host_ws, "secret-host")
-    assert err is None and host.is_host and host.seat == 0
-    friend, err = await room.join("Friend", friend_ws)
-    assert err is None and friend.seat == 1
-    assert await room.set_mode(friend, 3) == "Only the host can change the game mode."
-    assert await room.set_mode(host, 3) is None
-    assert room.mode == 3
-    assert isinstance(room.seats[0], BotPlayer) and room.seats[1] is friend
-    assert host.seat == -1
-    await pump(room, [friend], games=1)
-    assert_friend_sees_only_their_seat(friend_ws.messages, 1)
-    panels = [m for m in host_ws.messages if m.get("type") == "panel"]
-    watching = [m for m in host_ws.messages if m.get("spectating")]
-    assert panels and watching
-    assert all(m["seat"] == 0 for m in watching)
-    final = [m for m in panels if m["panel"]["final"]][-1]["panel"]
-    assert {"win_chance", "iterations", "moves", "unseen"} <= set(final)
-    # Saved with who sat where.
-    saved = sorted(tmp_path.glob("*.json"))
-    record = load_record(saved[-1])
-    assert record["version"] == 2 and record["mode"] == 3
-    assert record["seats"][0]["kind"] == "bot" and record["seats"][1] == {"kind": "human", "name": "Friend"}
-    assert replay(record).result == record["result"]
-    # The bot already wants a rematch; the friend decides.
-    assert room.rematch[0] is True
-
-
-def test_mode3_friend_never_sees_the_bot(tmp_path):
-    asyncio.run(asyncio.wait_for(_mode3_scenario(tmp_path), timeout=180))
 
 
 async def _mode4_and_responsiveness(tmp_path):
     room = make_room(tmp_path, {"kind": "ismcts", "seconds": 0.6, "label": "slow-bot"})
     host_ws = FakeSocket()
     host, _ = await room.join("Host", host_ws, "secret-host")
-    await room.set_mode(host, 4)
+    await room.set_mode(host, 3)
     assert all(isinstance(seat, BotPlayer) for seat in room.seats)
     # While the bots think, the event loop keeps running.
     worst = 0.0
@@ -155,7 +89,7 @@ async def _mode4_bar_reaches_only_the_host(tmp_path):
     host_ws, friend_ws = FakeSocket(), FakeSocket()
     host, _ = await room.join("Host", host_ws, "secret-host")
     await room.join("Friend", friend_ws)
-    await room.set_mode(host, 4)
+    await room.set_mode(host, 3)
     deadline = time.time() + 25
     bar = None
     while time.time() < deadline:
@@ -178,7 +112,7 @@ async def _mode4_final_bar_is_exact(tmp_path):
     room = make_room(tmp_path)
     host_ws = FakeSocket()
     host, _ = await room.join("Host", host_ws, "secret-host")
-    await room.set_mode(host, 4)
+    await room.set_mode(host, 3)
     await pump(room, [], games=1)
     final = [message for message in host_ws.messages if message.get("spectating") and message.get("phase") == "over"]
     assert final
@@ -222,7 +156,7 @@ async def _mode4_bar_streams_samples(tmp_path, monkeypatch):
         host_ws, friend_ws = FakeSocket(), FakeSocket()
         host, _ = await room.join("Host", host_ws, "secret-host")
         await room.join("Friend", friend_ws)
-        await room.set_mode(host, 4)
+        await room.set_mode(host, 3)
         deadline = time.time() + 10
         bars = []
         while time.time() < deadline:
@@ -255,7 +189,7 @@ async def _mode4_next_game(tmp_path):
     room = make_room(tmp_path)
     host_ws = FakeSocket()
     host, _ = await room.join("Host", host_ws, "secret-host")
-    await room.set_mode(host, 4)
+    await room.set_mode(host, 3)
     await pump(room, [], games=1)
     await asyncio.sleep(0.2)
     assert room.phase == "over", "bot vs bot must wait for the host"
@@ -284,7 +218,6 @@ async def _mode2(tmp_path):
     assert friend.seat == -1 and room.seats[host.seat] is host
     late, err = await room.join("Late", FakeSocket())
     assert late is None and "bot" in err
-    assert await room.confirm_move(host, room.move_id) == "The bot is not waiting for confirmation."
     await pump(room, [host], games=1)
     assert not [m for m in host_ws.messages if m.get("type") == "panel" or m.get("spectating")]
     assert [m for m in friend_ws.messages if m.get("notice")]
@@ -298,10 +231,13 @@ def test_mode2_shows_no_evaluations(tmp_path):
 
 
 def test_review_needs_the_host_link_and_analyses_a_game(tmp_path, monkeypatch):
-    monkeypatch.setattr("server.review.review_spec", lambda spec: {**spec, "line_limit": 4, "seed": 42})
+    monkeypatch.setattr(
+        "server.review.review_spec",
+        lambda spec: {**spec, "imagined_games_per_card_limit": 4, "seed": 42},
+    )
     monkeypatch.setattr("server.review.EVAL_SAMPLES", 2)
     room = make_room(tmp_path)
-    asyncio.run(asyncio.wait_for(_finish_one_mode3_game(room), timeout=180))
+    asyncio.run(asyncio.wait_for(_finish_one_game(room), timeout=180))
     name = sorted(tmp_path.glob("*.json"))[-1].name
     frames = game_frames(tmp_path / name)
     assert len(frames["frames"]) == len(frames["record"]["actions"]) + 1
@@ -345,57 +281,10 @@ def test_review_needs_the_host_link_and_analyses_a_game(tmp_path, monkeypatch):
         assert client.get("/review").status_code == 200
 
 
-async def _finish_one_mode3_game(room):
+async def _finish_one_game(room):
     host, _ = await room.join("Host", FakeSocket(), "secret-host")
-    friend, _ = await room.join("Friend", FakeSocket())
-    await room.set_mode(host, 3)
-    await pump(room, [friend], games=1)
-
-
-async def _mode3_waits_for_confirm(tmp_path):
-    room = make_room(tmp_path, {"kind": "ismcts", "iterations": 40, "label": "capped"})
-    host_ws, friend_ws = FakeSocket(), FakeSocket()
-    host, _ = await room.join("Host", host_ws, "secret-host")
-    friend, _ = await room.join("Friend", friend_ws)
-    await room.set_mode(host, 3)
-    deadline = time.time() + 70
-    while time.time() < deadline:
-        game = room.game
-        if room.phase == "playing" and game is not None and not game.is_over:
-            player = room.seats[game.current]
-            if isinstance(player, BotPlayer):
-                break
-            if player is friend and player.expected_token:
-                player.submit(game.legal_actions()[0], player.expected_token)
-        await asyncio.sleep(0.01)
-    else:
-        raise AssertionError("the bot never got a turn")
-    bot = room.seats[room.game.current]
-    assert bot.confirm_moves and bot.search_limit == 40
-    before = len(room.game.actions)
-    paused = None
-    while time.time() < deadline:
-        found = [m["panel"] for m in host_ws.messages if m.get("type") == "panel" and m["panel"].get("paused")]
-        if found:
-            paused = found[-1]
-            break
-        await asyncio.sleep(0.02)
-    assert paused is not None, "the search did not stop at the cap"
-    assert paused["final"] is False and paused["iterations"] == 40
-    await asyncio.sleep(0.2)
-    assert len(room.game.actions) == before, "the bot played without confirmation"
-    assert "host" in (await room.confirm_move(friend, room.move_id)).lower()
-    assert await room.confirm_move(host, room.move_id - 1)
-    assert len(room.game.actions) == before
-    assert await room.confirm_move(host, room.move_id) is None
-    while time.time() < deadline and len(room.game.actions) == before:
-        await asyncio.sleep(0.02)
-    assert len(room.game.actions) == before + 1
-    assert_friend_sees_only_their_seat(friend_ws.messages, friend.seat)
-
-
-def test_mode3_waits_until_the_host_confirms(tmp_path):
-    asyncio.run(asyncio.wait_for(_mode3_waits_for_confirm(tmp_path), timeout=120))
+    await room.set_mode(host, 2)
+    await pump(room, [host], games=1)
 
 
 async def _timed_cap_holds_the_move(tmp_path):
@@ -405,7 +294,7 @@ async def _timed_cap_holds_the_move(tmp_path):
     )
     host_ws = FakeSocket()
     host, _ = await room.join("Host", host_ws, "secret-host")
-    await room.set_mode(host, 4)
+    await room.set_mode(host, 3)
     deadline = time.time() + 20
     final = None
     while time.time() < deadline:
@@ -434,81 +323,16 @@ def test_timed_cap_holds_the_move(tmp_path):
     asyncio.run(asyncio.wait_for(_timed_cap_holds_the_move(tmp_path), timeout=30))
 
 
-async def _mode3_ignores_the_clock(tmp_path):
-    # A short clock would stop the search early if it were applied. The cap is
-    # large enough that reaching it takes longer than that clock.
-    room = make_room(
-        tmp_path,
-        {"kind": "ismcts", "iterations": 300, "seconds": 0.05, "label": "capped"},
-    )
-    host_ws, friend_ws = FakeSocket(), FakeSocket()
-    host, _ = await room.join("Host", host_ws, "secret-host")
-    friend, _ = await room.join("Friend", friend_ws)
-    await room.set_mode(host, 3)
-    deadline = time.time() + 20
-    while time.time() < deadline:
-        game = room.game
-        if room.phase == "playing" and game is not None and not game.is_over:
-            player = room.seats[game.current]
-            if isinstance(player, BotPlayer):
-                break
-            if player is friend and player.expected_token:
-                player.submit(game.legal_actions()[0], player.expected_token)
-        await asyncio.sleep(0.01)
-    else:
-        raise AssertionError("the bot never got a turn")
-    before = len(room.game.actions)
-    turn_started = time.perf_counter()
-    paused = None
-    while time.time() < deadline:
-        found = [m["panel"] for m in host_ws.messages if m.get("type") == "panel" and m["panel"].get("paused")]
-        if found:
-            paused = found[-1]
-            break
-        await asyncio.sleep(0.02)
-    assert paused is not None, "the search did not stop at the cap"
-    assert paused["iterations"] == 300 and paused["final"] is False
-    assert time.perf_counter() - turn_started < 10
-    assert len(room.game.actions) == before, "the bot played without confirmation"
-    assert await room.confirm_move(host, room.move_id) is None
-    while time.time() < deadline and len(room.game.actions) == before:
-        await asyncio.sleep(0.02)
-    assert len(room.game.actions) == before + 1
-    assert time.perf_counter() - turn_started < 10
-
-
-def test_mode3_ignores_the_clock(tmp_path):
-    asyncio.run(asyncio.wait_for(_mode3_ignores_the_clock(tmp_path), timeout=30))
-
-
-async def _resign_bot_and_reject_bot_vs_bot(tmp_path):
+async def _bot_vs_bot_rejects_resign(tmp_path):
     room = make_room(tmp_path)
-    host_ws, friend_ws = FakeSocket(), FakeSocket()
-    host, _ = await room.join("Host", host_ws, "secret-host")
-    friend, _ = await room.join("Friend", friend_ws)
+    host, _ = await room.join("Host", FakeSocket(), "secret-host")
     await room.set_mode(host, 3)
     for _ in range(2000):
         if room.phase == "playing" and room.game is not None:
             break
         await asyncio.sleep(0)
     else:
-        raise AssertionError("friend vs bot did not start")
-    bot_seat = next(seat for seat, player in enumerate(room.seats) if isinstance(player, BotPlayer))
-    assert await room.resign(host) is None
-    for _ in range(2000):
-        if room.phase == "over" and any(message.get("type") == "toast" for message in friend_ws.messages):
-            break
-        await asyncio.sleep(0)
-    else:
-        raise AssertionError("the bot's resignation did not finish the hand")
-    assert room.game.result == {"winner": 1 - bot_seat, "reason": "resign"}
-    assert room.wins[1 - bot_seat] == 1 and room.wins[bot_seat] == 0
-    assert room.rematch[bot_seat] is True and room.rematch[1 - bot_seat] is False
-    toasts = [message["message"] for message in friend_ws.messages if message.get("type") == "toast"]
-    assert toasts == ["The bot resigned."]
-    assert not [message for message in host_ws.messages if message.get("type") == "toast"]
-
-    await room.set_mode(host, 4)
+        raise AssertionError("bot vs bot did not start")
     assert await room.resign(host) == "Nobody is playing this seat."
     task = room._task
     if task is not None and not task.done():
@@ -519,5 +343,5 @@ async def _resign_bot_and_reject_bot_vs_bot(tmp_path):
             pass
 
 
-def test_host_can_resign_the_bot_but_not_bot_vs_bot(tmp_path):
-    asyncio.run(asyncio.wait_for(_resign_bot_and_reject_bot_vs_bot(tmp_path), timeout=30))
+def test_bot_vs_bot_rejects_resign(tmp_path):
+    asyncio.run(asyncio.wait_for(_bot_vs_bot_rejects_resign(tmp_path), timeout=30))

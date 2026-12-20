@@ -26,7 +26,7 @@ from prsi.game import Game
 from prsi.record import load_record, opening_hand_of
 
 # Imagined games the saved-game review gives each legal card.
-REVIEW_LINE_LIMIT = 10_000
+IMAGINED_GAMES_PER_CARD_LIMIT = 10_000
 # Shuffles of the remaining deck for one position. Greedy play is certain
 # once nothing is left to draw, so that position uses a single play-out.
 EVAL_SAMPLES = 1000
@@ -38,13 +38,15 @@ SAFE_NAME = re.compile(r"^[\w.-]+\.json$")
 
 
 def review_spec(bot_spec: dict) -> dict:
-    """Same bot as at the table, but with a fixed per-line budget so results repeat."""
+    """Same bot as at the table, but with a fixed per-card budget so results repeat."""
     spec = {
         key: value
         for key, value in bot_spec.items()
-        if key not in ("seconds", "review_line_limit", "bar_samples")
+        if key not in ("seconds", "bar_samples")
     }
-    spec["line_limit"] = int(bot_spec.get("review_line_limit", REVIEW_LINE_LIMIT))
+    spec["imagined_games_per_card_limit"] = int(
+        bot_spec.get("imagined_games_per_card_limit", IMAGINED_GAMES_PER_CARD_LIMIT)
+    )
     spec["bar_samples"] = int(bot_spec.get("bar_samples", EVAL_SAMPLES))
     spec["seed"] = 42
     return spec
@@ -56,17 +58,17 @@ def spec_version(bot_spec: dict) -> str:
     The ``-line-one`` suffix is part of the name so an analysis saved by an
     older search is left unused and the next review runs again. That covers a
     shared total, the biased search before that, and a search that skipped a
-    turn with one legal move. A line limit or bar budget other than the
-    default is added too, so that analysis is run again and a default run
-    still finds the caches already saved.
+    turn with one legal move. A per-card imagined-games limit or bar budget
+    other than the default is added too, so that analysis is run again and a
+    default run still finds the caches already saved.
     """
     label = bot_spec.get("label") or bot_spec["kind"]
     name = re.sub(r"[^\w.-]+", "-", label)
     version = f"{name}-line-one"
-    line_limit = int(bot_spec.get("review_line_limit", REVIEW_LINE_LIMIT))
+    per_card = int(bot_spec.get("imagined_games_per_card_limit", IMAGINED_GAMES_PER_CARD_LIMIT))
     samples = int(bot_spec.get("bar_samples", EVAL_SAMPLES))
-    if line_limit != REVIEW_LINE_LIMIT or samples != EVAL_SAMPLES:
-        version = f"{version}-{line_limit}-{samples}"
+    if per_card != IMAGINED_GAMES_PER_CARD_LIMIT or samples != EVAL_SAMPLES:
+        version = f"{version}-{per_card}-{samples}"
     return version
 
 
@@ -81,6 +83,40 @@ def analysis_paths(games_dir: Path, name: str, version: str) -> tuple[Path, Path
     folder = Path(games_dir) / "analysis"
     stem = Path(name).stem
     return folder / f"{stem}__{version}.json", folder / f"{stem}__{version}.progress.json"
+
+
+def delete_analysis_cache(games_dir: Path, name: str) -> None:
+    """Drop every analysis file written for this game, including older networks."""
+    if not isinstance(name, str) or not SAFE_NAME.match(name):
+        return
+    folder = Path(games_dir) / "analysis"
+    if not folder.is_dir():
+        return
+    stem = Path(name).stem
+    for path in folder.glob(f"{stem}__*.json"):
+        path.unlink(missing_ok=True)
+
+
+def delete_game(games_dir: Path, name: str) -> bool:
+    """Remove a saved game and the analysis cached beside it."""
+    path = safe_game_path(games_dir, name)
+    if path is None:
+        return False
+    path.unlink()
+    delete_analysis_cache(games_dir, name)
+    return True
+
+
+def delete_all_games(games_dir: Path) -> list[str]:
+    """Remove every saved game and the analysis cached beside it."""
+    deleted = []
+    folder = Path(games_dir)
+    for path in sorted(folder.glob("*.json")):
+        if not SAFE_NAME.match(path.name):
+            continue
+        if delete_game(folder, path.name):
+            deleted.append(path.name)
+    return deleted
 
 
 def list_games(games_dir: Path) -> list[dict]:
@@ -504,7 +540,9 @@ def analyse_game(games_dir: str, name: str, bot_spec: dict) -> dict:
             # One legal move is still searched, so the review has a win chance for it.
             agent.new_game(spec["seed"] + index)
             state = PublicState.from_observation(view)
-            stats = agent.analyse(state, iterations=int(spec["line_limit"]) * len(legal))
+            stats = agent.analyse(
+                state, iterations=int(spec["imagined_games_per_card_limit"]) * len(legal)
+            )
             options = []
             for move in stats["moves"]:
                 options.append(

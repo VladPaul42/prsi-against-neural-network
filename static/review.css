@@ -10,6 +10,16 @@
 
 .review-top { padding: 0 18px 8px; margin: 0; }
 
+.review-top-actions {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px 16px;
+}
+
+.review-top .text-button { margin-top: 4px; white-space: nowrap; }
+
 .review-layout {
   position: relative;
   flex: 1;
@@ -44,12 +54,20 @@
   overflow: auto;
 }
 
-.game-list button {
-  width: 100%;
+.game-list .game-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.game-list button[data-file] {
+  flex: 1;
+  min-width: 0;
+  width: auto;
   text-align: left;
   padding: 8px 0;
   border: 0;
-  border-bottom: 1px solid var(--line);
   border-radius: 0;
   background: transparent;
   color: var(--ink);
@@ -59,7 +77,19 @@
 
 .game-list button.active { color: var(--paper); }
 
+.game-list .game-delete {
+  flex: none;
+  margin-top: 8px;
+  white-space: nowrap;
+}
+
+#delete-all-games {
+  margin-top: 8px;
+  align-self: flex-start;
+}
+
 .game-list-wrap.is-moves .game-list { display: none; }
+.game-list-wrap.is-moves #delete-all-games { display: none; }
 .game-list-wrap:not(.is-moves) .move-log { display: none; }
 
 .game-list small { display: block; color: var(--ink-dim); }
@@ -68,7 +98,7 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: max(0px, calc((100% - var(--safe, 100%)) / 2));
+  left: var(--play-left, max(0px, calc((100% - var(--safe, 100%)) / 2)));
   width: min(100%, var(--safe, 100%));
   z-index: 1;
   min-width: 0;

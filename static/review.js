@@ -1,11 +1,13 @@
 (function () {
-  const host = new URLSearchParams(location.search).get("host") || "";
+  const params = new URLSearchParams(location.search);
+  const host = params.get("host") || "";
 
   const pageError = document.getElementById("page-error");
-  const botLine = document.getElementById("bot-line");
+  const about = document.getElementById("about");
   const gameList = document.getElementById("game-list");
   const gameRail = document.querySelector(".game-list-wrap");
   const railTitle = document.getElementById("rail-title");
+  const deleteAllButton = document.getElementById("delete-all-games");
   const reviewLog = document.getElementById("review-log");
   const swapButton = document.querySelector(".fold.swap");
   const gameEl = document.getElementById("game");
@@ -113,8 +115,8 @@
 
   function loadGames() {
     api("/api/review/games").then(function (body) {
-      botLine.textContent = (body.bot_note || "") + (body.version ? " Analysis version: " + body.version + "." : "");
       gameList.replaceChildren();
+      deleteAllButton.classList.toggle("hidden", !body.games.length);
       if (!body.games.length) {
         const empty = document.createElement("li");
         empty.className = "hint";
@@ -123,6 +125,8 @@
       }
       body.games.forEach(function (game) {
         const item = document.createElement("li");
+        const row = document.createElement("div");
+        row.className = "game-row";
         const button = document.createElement("button");
         button.type = "button";
         const who = (game.names || []).join(" vs ");
@@ -135,8 +139,20 @@
         const stamp = game.file.slice(0, 15).replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2}).*/, "$1-$2-$3 $4:$5");
         button.innerHTML = esc(who) + "<small>" + esc(stamp) + " UTC · " + game.moves + " moves · " + esc(result) + "</small>";
         button.dataset.file = game.file;
+        button.classList.toggle("active", game.file === current);
         button.addEventListener("click", function () { openGame(game.file); });
-        item.appendChild(button);
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "text-button game-delete";
+        remove.textContent = "Delete";
+        remove.setAttribute("aria-label", "Delete " + who);
+        remove.addEventListener("click", function (event) {
+          event.stopPropagation();
+          deleteGame(game.file, who);
+        });
+        row.appendChild(button);
+        row.appendChild(remove);
+        item.appendChild(row);
         gameList.appendChild(item);
       });
     }).catch(fail);
@@ -150,7 +166,7 @@
     moveAnalysis.classList.add("hidden");
     reviewCharts.classList.add("hidden");
     analysisNote.textContent = "Loading…";
-    Array.prototype.forEach.call(gameList.querySelectorAll("button"), function (button) {
+    Array.prototype.forEach.call(gameList.querySelectorAll("button[data-file]"), function (button) {
       button.classList.toggle("active", button.dataset.file === file);
     });
     api("/api/review/game?file=" + encodeURIComponent(file)).then(function (body) {
@@ -176,6 +192,41 @@
       setAnalysis(body.analysis);
       show(0);
     }).catch(fail);
+  }
+
+  function deleteGame(file, who) {
+    if (!window.confirm("Delete the saved game " + who + "?")) return;
+    api("/api/review/game?file=" + encodeURIComponent(file), { method: "DELETE" }).then(function () {
+      if (current === file) clearOpenGame();
+      loadGames();
+    }).catch(fail);
+  }
+
+  function deleteAllGames() {
+    if (!window.confirm("Delete all saved games?")) return;
+    api("/api/review/games", { method: "DELETE" }).then(function () {
+      if (current) clearOpenGame();
+      loadGames();
+    }).catch(fail);
+  }
+
+  function clearOpenGame() {
+    clearTimeout(pollTimer);
+    current = null;
+    data = null;
+    analysis = null;
+    byIndex = {};
+    index = 0;
+    gameEl.classList.add("hidden");
+    reviewEval.classList.add("hidden");
+    reviewSide.classList.add("hidden");
+    reviewCharts.classList.add("hidden");
+    moveAnalysis.classList.add("hidden");
+    progressEl.classList.add("hidden");
+    analysisNote.textContent = "";
+    gameTitle.textContent = "";
+    gameSub.textContent = "";
+    reviewLog.replaceChildren();
   }
 
   function setAnalysis(status) {
@@ -613,6 +664,7 @@
     reviewCharts.classList.remove("hidden");
   }
 
+  deleteAllButton.addEventListener("click", deleteAllGames);
   analyseButton.addEventListener("click", function () {
     if (!current) return;
     analyseButton.classList.add("hidden");
@@ -624,11 +676,30 @@
   document.getElementById("prev").addEventListener("click", function () { show(index - 1); });
   document.getElementById("next").addEventListener("click", function () { show(index + 1); });
   document.getElementById("last").addEventListener("click", function () { show(Infinity); });
+  document.getElementById("about-button").addEventListener("click", function () { about.classList.remove("hidden"); });
+  document.getElementById("about-close").addEventListener("click", function () { about.classList.add("hidden"); });
+  about.addEventListener("click", function (event) { if (event.target === about) about.classList.add("hidden"); });
   document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") {
+      about.classList.add("hidden");
+      return;
+    }
+    if (!about.classList.contains("hidden")) return;
     if (event.target && event.target.tagName === "INPUT" && event.target.type !== "range") return;
     if (event.key === "ArrowLeft") show(index - 1);
     if (event.key === "ArrowRight") show(index + 1);
   });
+
+  if (params.get("desktop") === "1") {
+    const back = document.getElementById("back-table");
+    const backParams = new URLSearchParams();
+    backParams.set("host", host);
+    backParams.set("desktop", "1");
+    if (params.get("code")) backParams.set("code", params.get("code"));
+    if (params.get("name")) backParams.set("name", params.get("name"));
+    back.href = "/?" + backParams.toString();
+    back.classList.remove("hidden");
+  }
 
   if (!host) {
     fail(new Error("Open this page from the host link (it needs ?host=…)."));

@@ -1,6 +1,7 @@
 (function () {
   const params = new URLSearchParams(location.search);
   const hostToken = params.get("host") || "";
+  const desktop = params.get("desktop") === "1";
   const slot = hostToken ? "host" : (params.get("p") || "1");
   const storageKey = "prsi.token." + slot;
   const nameKey = "prsi.name." + slot;
@@ -30,6 +31,8 @@
   const drawPileEl = document.getElementById("draw-pile");
   const drawCount = document.getElementById("draw-count");
   const turnLine = document.getElementById("turn-line");
+  const turnPhraseEl = turnLine.querySelector(".turn-phrase");
+  const turnDotsEl = turnLine.querySelector(".turn-dots");
   const passButton = document.getElementById("pass-button");
   const logEl = document.getElementById("log");
   const resultEl = document.getElementById("result");
@@ -42,11 +45,20 @@
   const pickerCard = document.getElementById("picker-card");
   const pickerSuits = document.getElementById("picker-suits");
   const help = document.getElementById("help");
+  const about = document.getElementById("about");
   const toast = document.getElementById("toast");
   const hostBar = document.getElementById("host-bar");
   const modeButtons = document.getElementById("mode-buttons");
-  const botNote = document.getElementById("bot-note");
   const reviewLink = document.getElementById("review-link");
+  const settingsButton = document.getElementById("settings-button");
+  const settingsOverlay = document.getElementById("settings");
+  const settingsForm = document.getElementById("settings-form");
+  const settingsError = document.getElementById("settings-error");
+  const settingsName = document.getElementById("settings-name");
+  const settingsThink = document.getElementById("settings-think");
+  const settingsImaginedGamesLimit = document.getElementById("settings-imagined-games-limit");
+  const settingsImaginedGamesPerCardLimit = document.getElementById("settings-imagined-games-per-card-limit");
+  const settingsBar = document.getElementById("settings-bar");
   const resetScoreButton = document.getElementById("reset-score");
   const resignButton = document.getElementById("resign-button");
   const panelsEl = document.getElementById("panels");
@@ -74,16 +86,62 @@
   // Host spectator view: the latest state per watched seat, and the bot panels.
   let spectate = {};
   let panels = {};
-  // Move id the host has already confirmed, so the button stays disabled
-  // until that turn ends.
-  let confirmedMove = null;
   // Last move accounted for, and the game whose fill is on screen.
   // A later move in that game keeps the fill until its first score arrives.
   let barMove = null;
   let barSeed = null;
   const motion = { prev: null, token: 0, dealToken: 0, flights: [], dealSig: null };
+  const reduceTurnMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let turnPhrase = "";
+  let turnDotsOn = false;
+  let turnDotStep = 0;
+  let turnDotTimer = null;
 
   nameInput.value = localStorage.getItem(nameKey) || "";
+
+  function turnDotsText(step) {
+    if (step <= 0) return "";
+    return " " + Array(step).fill(".").join(" ");
+  }
+
+  function paintTurnLine() {
+    turnPhraseEl.textContent = turnPhrase;
+    turnDotsEl.textContent = turnDotsOn ? turnDotsText(turnDotStep) : "";
+    turnLine.classList.toggle("is-live", Boolean(turnPhrase) && turnDotsOn);
+  }
+
+  function stopTurnDots() {
+    if (turnDotTimer) {
+      clearInterval(turnDotTimer);
+      turnDotTimer = null;
+    }
+    turnDotStep = 0;
+  }
+
+  function setTurnPhrase(phrase, animate) {
+    const next = phrase || "";
+    const live = Boolean(animate && next && !reduceTurnMotion.matches);
+    if (next === turnPhrase && live === turnDotsOn && (live ? Boolean(turnDotTimer) : !turnDotTimer)) {
+      return;
+    }
+    const phraseChanged = next !== turnPhrase;
+    turnPhrase = next;
+    turnDotsOn = live;
+    if (phraseChanged || !live) stopTurnDots();
+    paintTurnLine();
+    if (live && !turnDotTimer) {
+      turnDotTimer = setInterval(function () {
+        turnDotStep = (turnDotStep + 1) % 4;
+        paintTurnLine();
+      }, 600);
+    }
+  }
+
+  if (reduceTurnMotion.addEventListener) {
+    reduceTurnMotion.addEventListener("change", function () {
+      setTurnPhrase(turnPhrase, turnDotsOn || Boolean(turnPhrase && latest && latest.phase === "playing"));
+    });
+  }
 
   function esc(value) {
     return String(value).replace(/[&<>"']/g, function (ch) {
@@ -133,13 +191,15 @@
   }
 
   function renderHostBar(msg) {
-    if (!msg.host) {
-      hostBar.classList.add("hidden");
-      reviewLink.classList.add("hidden");
+    hostBar.classList.remove("hidden");
+    const host = Boolean(msg.host);
+    modeButtons.classList.toggle("hidden", !host);
+    reviewLink.classList.toggle("hidden", !host);
+    settingsButton.classList.toggle("hidden", !(host && desktop));
+    if (!host) {
+      modeButtons.replaceChildren();
       return;
     }
-    hostBar.classList.remove("hidden");
-    reviewLink.classList.remove("hidden");
     modeButtons.replaceChildren();
     (msg.modes || []).forEach(function (mode) {
       const button = document.createElement("button");
@@ -157,13 +217,21 @@
       });
       modeButtons.appendChild(button);
     });
-    botNote.textContent = msg.bot_note || "";
-    reviewLink.href = "/review?host=" + encodeURIComponent(hostToken);
+    if (desktop) {
+      const review = new URLSearchParams();
+      review.set("host", hostToken);
+      review.set("desktop", "1");
+      if (params.get("code")) review.set("code", params.get("code"));
+      if (params.get("name")) review.set("name", params.get("name"));
+      reviewLink.href = "/review?" + review.toString();
+      reviewLink.removeAttribute("target");
+    } else {
+      reviewLink.href = "/review?host=" + encodeURIComponent(hostToken);
+    }
   }
 
   function resignApplies(msg) {
-    if (!msg || msg.mode === 4) return false;
-    if (msg.spectating) return msg.mode === 3;
+    if (!msg || msg.mode === 3) return false;
     return msg.seat === 0 || msg.seat === 1;
   }
 
@@ -295,10 +363,6 @@
     arc.className = "arc";
     while (node.firstChild) arc.appendChild(node.firstChild);
     node.appendChild(arc);
-    const dx = to.left - from.left;
-    const dy = to.top - from.top;
-    const sx = to.width / from.width;
-    const sy = to.height / from.height;
     const token = String(++motion.token);
     const flight = {
       token: token,
@@ -328,13 +392,19 @@
       requestAnimationFrame(function () {
         requestAnimationFrame(function () {
           if (flight.done || !node.isConnected) return;
+          const liveTo = settle ? rectOf(settleOf(flight)) : null;
+          const dest = liveTo || to;
+          const liveDx = dest.left - from.left;
+          const liveDy = dest.top - from.top;
+          const liveSx = dest.width / from.width;
+          const liveSy = dest.height / from.height;
           node.addEventListener("transitionend", function (event) {
             if (event.target === node && (event.propertyName === "transform" || event.propertyName === "-webkit-transform")) {
               finish();
             }
           });
           flight.timers.push(window.setTimeout(finish, moveMs() + 50));
-          node.style.transform = "translate(" + dx + "px," + dy + "px) scale(" + sx + "," + sy + ")";
+          node.style.transform = "translate(" + liveDx + "px," + liveDy + "px) scale(" + liveSx + "," + liveSy + ")";
         });
       });
     };
@@ -421,6 +491,7 @@
   }
 
   function deal() {
+    fitNow();
     const targets = dealTargets();
     const draw = rectOf(drawPileEl);
     if (!draw) {
@@ -450,8 +521,9 @@
       if (prev.topId != null) {
         const underEl = discardUnderEl.querySelector('[data-id="' + prev.topId + '"]');
         const underTo = rectOf(underEl);
-        if (underEl && places.discard && underTo) {
-          fly(places.discard, underTo, underEl.cloneNode(true), delay, "under", {
+        const underFrom = rectOf(discardEl) || places.discard;
+        if (underEl && underFrom && underTo) {
+          fly(underFrom, underTo, underEl.cloneNode(true), delay, "under", {
             root: "under",
             id: underEl.dataset.id
           });
@@ -461,6 +533,7 @@
     }
     if (event.kind === "draw") {
       const count = event.count || 1;
+      const drawFrom = rectOf(drawPileEl) || places.draw;
       if (mine) {
         const known = {};
         (prev.handIds || []).forEach(function (id) { known[id] = true; });
@@ -470,17 +543,17 @@
         });
         fresh.forEach(function (el, index) {
           const step = delay + index * 40;
-          fly(places.draw, rectOf(el), el.cloneNode(true), step, null, {
+          fly(drawFrom, rectOf(el), el.cloneNode(true), step, null, {
             root: "hand",
             id: el.dataset.id
           });
         });
-      } else if (places.draw) {
+      } else if (drawFrom) {
         const backs = oppCards.querySelectorAll(".card");
         const target = backs.length ? backs[backs.length - 1] : null;
         const dest = rectOf(target) || rectOf(oppCards);
         for (let i = 0; i < count; i += 1) {
-          fly(places.draw, dest, prsiCards.backElement(), delay + i * 40);
+          fly(drawFrom, dest, prsiCards.backElement(), delay + i * 40);
         }
       }
       return;
@@ -550,8 +623,8 @@
   }
 
   function render(msg) {
-    const places = board.classList.contains("hidden") ? null : capturePlaces();
     const prev = motion.prev;
+    const boardWasHidden = board.classList.contains("hidden");
     latest = msg;
     seated = true;
     joinScreen.classList.add("hidden");
@@ -563,18 +636,22 @@
     const watchingSeat = Boolean(msg.spectating);
     const opp = otherSeat(msg);
     const oppLabel = seatName(msg, opp);
-    const youLabel = watchingSeat ? seatName(msg, msg.seat) : ((msg.names && msg.names[msg.seat]) || "You");
+    const youLabel = watchingSeat ? seatName(msg, msg.seat) : ((msg.names && msg.names[msg.seat]) || "Player");
 
     if (msg.phase === "waiting") {
       table.classList.remove("is-your-turn");
-      turnLine.textContent = "";
+      setTurnPhrase("", false);
       turnLine.classList.remove("mine");
       waiting.classList.remove("hidden");
       board.classList.add("hidden");
       resultEl.classList.add("hidden");
       waitingCode.textContent = msg.code;
-      waitingText.textContent = msg.notice || "Waiting for your friend to join.";
-      waitingInvite.classList.toggle("hidden", Boolean(msg.notice));
+      waitingText.textContent = msg.notice || (desktop ? "Dealing…" : "Waiting for your friend to join.");
+      waitingInvite.classList.toggle("hidden", desktop || Boolean(msg.notice));
+      cancelDeal();
+      renderPanels();
+      syncLiveBar(msg);
+      fitNow();
       remember(msg, null);
       return;
     }
@@ -583,6 +660,10 @@
     board.classList.remove("hidden");
     const view = msg.view;
     moveId = msg.move;
+    renderPanels();
+    syncLiveBar(msg);
+    fitNow();
+    const places = boardWasHidden ? null : capturePlaces();
 
     oppName.textContent = oppLabel;
     const oppCount = view.opponent_hand_size;
@@ -629,11 +710,13 @@
     const yourTurn = Boolean(view.your_turn) && !watchingSeat;
     table.classList.toggle("is-your-turn", msg.phase === "playing" && Boolean(view.your_turn));
     if (watchingSeat) {
-      turnLine.textContent = view.current == null || view.result ? "" : seatName(msg, view.current) + "'s turn";
+      const phrase = view.current == null || view.result ? "" : seatName(msg, view.current) + "'s move";
+      setTurnPhrase(phrase, msg.phase === "playing" && Boolean(phrase));
       turnLine.classList.remove("mine");
     } else {
-      turnLine.textContent = yourTurn ? "Your turn" : oppLabel + "'s turn";
-      turnLine.classList.toggle("mine", yourTurn);
+      const phrase = yourTurn ? "Your move" : oppLabel + "'s move";
+      setTurnPhrase(phrase, msg.phase === "playing");
+      turnLine.classList.toggle("mine", yourTurn && msg.phase === "playing");
     }
 
     const legal = new Set(yourTurn ? (view.legal_actions || []) : []);
@@ -702,8 +785,7 @@
     } else {
       resultEl.classList.add("hidden");
     }
-    renderPanels();
-    syncLiveBar(msg);
+    fitNow();
     runMotion(prev, places, msg, view);
     remember(msg, view);
     scheduleFit();
@@ -721,15 +803,10 @@
         ? "The last card was played."
         : "Nothing left to draw, and neither player could play.";
       resultScore.textContent = scoreText(msg);
-      if (msg.mode === 4) {
-        rematchButton.classList.remove("hidden");
-        rematchButton.disabled = false;
-        rematchButton.textContent = "Next game";
-        rematchNote.textContent = "";
-      } else {
-        rematchButton.classList.add("hidden");
-        rematchNote.textContent = "Your friend decides whether to play again.";
-      }
+      rematchButton.classList.remove("hidden");
+      rematchButton.disabled = false;
+      rematchButton.textContent = "Next game";
+      rematchNote.textContent = "";
       resultEl.classList.remove("hidden");
       return;
     }
@@ -766,42 +843,20 @@
     resultEl.classList.remove("hidden");
   }
 
-  function botNeedsConfirm() {
-    return Boolean(
-      latest && latest.mode === 3 && latest.spectating && latest.phase === "playing" &&
-      latest.view && latest.view.your_turn
-    );
-  }
-
-  function confirmMove() {
-    if (!latest || confirmedMove === latest.move) return;
-    confirmedMove = latest.move;
-    const button = document.getElementById("confirm-move");
-    if (button) button.disabled = true;
-    send({ type: "confirm_move", move: latest.move });
-  }
-
   function placeTurnGlow() {
     const zone = document.querySelector(".turn-zone");
     if (!zone) return;
-    const span = Math.max(0, window.innerHeight - zone.getBoundingClientRect().top);
-    zone.style.setProperty("--glow-span", span + "px");
+    const top = Math.max(0, zone.getBoundingClientRect().top);
+    table.style.setProperty("--glow-top", top + "px");
+  }
+
+  function fitNow() {
+    window.prsiCards.fit(table);
+    placeTurnGlow();
   }
 
   function scheduleFit() {
-    requestAnimationFrame(function () {
-      window.prsiCards.fit(table);
-      placeTurnGlow();
-    });
-  }
-
-  function syncConfirmButton() {
-    // One button, fixed in the rail, so a refresh of the lines cannot move it.
-    const button = document.getElementById("confirm-move");
-    if (!button) return;
-    const show = botNeedsConfirm();
-    button.classList.toggle("hidden", !show);
-    if (show) button.disabled = confirmedMove === latest.move;
+    requestAnimationFrame(fitNow);
   }
 
   function lineLimit(input) {
@@ -814,12 +869,11 @@
       panelsFold.classList.add("hidden");
       panelsEl.replaceChildren();
       playStage.classList.remove("has-lines");
-      syncConfirmButton();
       return;
     }
     const seats = (latest.watching || [latest.seat]).slice();
     // The table draws the higher seat on top. List that bot first.
-    if (latest.mode === 4) seats.sort(function (a, b) { return b - a; });
+    if (latest.mode === 3) seats.sort(function (a, b) { return b - a; });
     const keep = {};
     seats.forEach(function (seat) { keep[String(seat)] = true; });
     panelsEl.querySelectorAll(".panel-box").forEach(function (box) {
@@ -843,9 +897,7 @@
       if (!panel) {
         html = "<h2>" + esc(name) + "</h2><p class=\"hint\">The evaluation appears when this bot thinks.</p>";
       } else {
-        const pace = panel.paused
-          ? " · <em>waiting for confirmation</em>"
-          : (panel.final ? "" : " · <em>thinking…</em>");
+        const pace = panel.final ? "" : " · <em>thinking…</em>";
         html = "<div class=\"panel-head\"><h2>" + esc(name) + "</h2>" +
           "<p><span class=\"win\">" + pct(panel.win_chance) + "</span> win chance<br>" +
           Number(panel.iterations || 0).toLocaleString() + " imagined games" +
@@ -868,7 +920,6 @@
       }
       box.querySelector(".panel-body").innerHTML = html;
     });
-    syncConfirmButton();
     panelsFold.classList.remove("hidden");
     playStage.classList.add("has-lines");
     scheduleFit();
@@ -942,7 +993,7 @@
   }
 
   function syncLiveBar(msg) {
-    const show = msg.mode === 4 && msg.spectating && msg.phase !== "waiting";
+    const show = msg.mode === 3 && msg.spectating && msg.phase !== "waiting";
     liveEval.classList.toggle("hidden", !show);
     if (!show) {
       barMove = null;
@@ -1008,17 +1059,23 @@
       }
       if (msg.type === "error") {
         if (!seated) {
-          pendingJoin = null;
           lastSeq = 0;
-          joinError.textContent = msg.message;
           localStorage.removeItem(storageKey);
+          if (desktop && !desktopJoinTried) {
+            desktopJoinTried = true;
+            pendingJoin = desktopJoin();
+            send(pendingJoin);
+            return;
+          }
+          pendingJoin = null;
+          if (desktop) {
+            showToast(msg.message);
+            return;
+          }
+          joinError.textContent = msg.message;
           joinScreen.classList.remove("hidden");
           table.classList.add("hidden");
         } else {
-          if (confirmedMove === moveId) {
-            confirmedMove = null;
-            renderPanels();
-          }
           showToast(msg.message);
         }
         return;
@@ -1033,7 +1090,7 @@
         return;
       }
       if (msg.type === "bar") {
-        if (latest && latest.mode === 4 && msg.move === latest.move) {
+        if (latest && latest.mode === 3 && msg.move === latest.move) {
           paintLiveBar(msg);
           barMove = msg.move;
         }
@@ -1091,33 +1148,118 @@
   });
   resignButton.addEventListener("click", function () {
     if (!latest || latest.phase !== "playing") return;
-    const question = latest.spectating && latest.mode === 3
-      ? "Resign this hand? Your friend wins."
-      : "Resign this hand? Your opponent wins.";
-    if (!window.confirm(question)) return;
+    if (!window.confirm("Resign this hand? Your opponent wins.")) return;
     send({ type: "resign" });
   });
-  document.getElementById("confirm-move").addEventListener("click", confirmMove);
   document.getElementById("picker-cancel").addEventListener("click", closePicker);
   picker.addEventListener("click", function (event) { if (event.target === picker) closePicker(); });
   document.getElementById("join-help").addEventListener("click", function () { help.classList.remove("hidden"); });
   document.getElementById("help-button").addEventListener("click", function () { help.classList.remove("hidden"); });
   document.getElementById("help-close").addEventListener("click", function () { help.classList.add("hidden"); });
+  document.getElementById("join-about").addEventListener("click", function () { about.classList.remove("hidden"); });
+  document.getElementById("about-button").addEventListener("click", function () { about.classList.remove("hidden"); });
+  document.getElementById("about-close").addEventListener("click", function () { about.classList.add("hidden"); });
   topLinesInput.addEventListener("input", renderPanels);
   help.addEventListener("click", function (event) { if (event.target === help) help.classList.add("hidden"); });
+  about.addEventListener("click", function (event) { if (event.target === about) about.classList.add("hidden"); });
   document.addEventListener("keydown", function (event) {
     if (event.key === "Escape") {
       closePicker();
       help.classList.add("hidden");
+      about.classList.add("hidden");
+      settingsOverlay.classList.add("hidden");
     }
   });
 
-  if (localStorage.getItem(storageKey)) {
+  function desktopJoin() {
+    const name = params.get("name") || localStorage.getItem(nameKey) || "Player";
+    localStorage.setItem(nameKey, name);
+    return { type: "join", code: params.get("code") || "", name: name, host: hostToken };
+  }
+
+  function fillSettings(data) {
+    settingsName.value = data.name || "";
+    settingsThink.value = data.think;
+    settingsImaginedGamesLimit.value = data.imagined_games_limit;
+    settingsImaginedGamesPerCardLimit.value = data.imagined_games_per_card_limit;
+    settingsBar.value = data.bar_samples;
+  }
+
+  function openSettings() {
+    settingsError.textContent = "";
+    settingsOverlay.classList.remove("hidden");
+    fetch("/api/settings").then(function (response) {
+      if (!response.ok) throw new Error("Could not read the settings.");
+      return response.json();
+    }).then(fillSettings).catch(function (err) {
+      settingsError.textContent = err.message || "Could not read the settings.";
+    });
+  }
+
+  settingsButton.addEventListener("click", openSettings);
+  document.getElementById("settings-cancel").addEventListener("click", function () {
+    settingsOverlay.classList.add("hidden");
+  });
+  settingsOverlay.addEventListener("click", function (event) {
+    if (event.target === settingsOverlay) settingsOverlay.classList.add("hidden");
+  });
+  settingsForm.addEventListener("submit", function (event) {
+    event.preventDefault();
+    settingsError.textContent = "";
+    const body = {
+      name: settingsName.value.trim(),
+      think: Number(settingsThink.value),
+      imagined_games_limit: Number(settingsImaginedGamesLimit.value),
+      imagined_games_per_card_limit: Number(settingsImaginedGamesPerCardLimit.value),
+      bar_samples: Number(settingsBar.value)
+    };
+    fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok) {
+          const detail = data && data.detail;
+          throw new Error(typeof detail === "string" ? detail : "Could not save.");
+        }
+        return data;
+      });
+    }).then(function (data) {
+      localStorage.setItem(nameKey, data.name);
+      if (data.name) params.set("name", data.name);
+      settingsOverlay.classList.add("hidden");
+    }).catch(function (err) {
+      settingsError.textContent = err.message || "Could not save.";
+    });
+  });
+
+  let desktopJoinTried = false;
+  if (desktop) {
+    document.body.classList.add("desktop");
+    joinScreen.classList.add("hidden");
+    table.classList.remove("hidden");
+    if (!localStorage.getItem(storageKey)) pendingJoin = desktopJoin();
+  } else if (localStorage.getItem(storageKey)) {
     joinError.textContent = "Reconnecting…";
   }
   window.prsiCards.watch(table);
   window.addEventListener("resize", function () {
-    requestAnimationFrame(placeTurnGlow);
+    requestAnimationFrame(function () {
+      window.prsiCards.fit(table);
+      placeTurnGlow();
+    });
   });
+  if (window.ResizeObserver) {
+    const glowObserver = new ResizeObserver(function () {
+      requestAnimationFrame(placeTurnGlow);
+    });
+    if (playStage) glowObserver.observe(playStage);
+    const turnZone = table.querySelector(".turn-zone");
+    if (turnZone) glowObserver.observe(turnZone);
+    table.querySelectorAll(".rail").forEach(function (rail) {
+      glowObserver.observe(rail);
+    });
+  }
   connect();
 })();

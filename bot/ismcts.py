@@ -220,9 +220,8 @@ class ISMCTS:
     ) -> dict:
         """Think, then return statistics for every legal move (see ``stats``).
 
-        ``stop`` is an event with ``is_set()``. The host uses it to end the
-        search early and play whatever has been found. Checked on the same
-        cadence as the clock.
+        ``stop`` is an event with ``is_set()``. It ends the search early.
+        Checked on the same cadence as the clock.
         """
         if iterations is None and seconds is None:
             iterations = 1000
@@ -371,10 +370,9 @@ class ISMCTSAgent(Agent):
         """Search from this position.
 
         ``iterations`` alone replaces the agent's own budget, including a time
-        budget, so a confirmed move can run a fixed number of imagined games.
+        budget, so a move can run a fixed number of imagined games.
         Passing ``seconds`` as well keeps the clock: the search stops when
-        either limit is reached. ``stop`` ends the search early when the host
-        confirms.
+        either limit is reached. ``stop`` ends the search early.
         """
         search_rng = random.Random(self.rng.getrandbits(64))
         if iterations is None and seconds is None:

@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Prší</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect fill='%231a120c' width='64' height='64'/%3E%3Crect fill='%23e7dccb' x='18' y='10' width='28' height='44'/%3E%3C/svg%3E">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/icon.png" type="image/png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -22,30 +23,33 @@
       </label>
       <p id="join-error" class="form-error" role="alert"></p>
       <button type="submit" class="primary" id="join-button">Join game</button>
-      <button type="button" class="text-button" id="join-help">How to play</button>
+      <div class="join-links">
+        <button type="button" class="text-button" id="join-help">How to play</button>
+        <button type="button" class="text-button" id="join-about">About neural network</button>
+      </div>
     </form>
   </section>
 
   <section id="table" class="table play hidden">
+    <div class="turn-glow" aria-hidden="true"></div>
     <header class="play-toolbar">
       <div class="toolbar-row toolbar-main">
         <div class="toolbar-side">
           <h1>Prší</h1>
           <p class="play-room"><span>Room</span> <b id="room-label" class="room-label"></b></p>
           <p id="score" class="score"></p>
-        </div>
-        <p id="turn-line" class="turn-line" role="status"></p>
-        <div class="toolbar-side toolbar-actions">
           <span id="link-status" class="link-status">Connecting…</span>
-          <button type="button" class="text-button hidden" id="resign-button">Resign</button>
-          <button type="button" class="text-button" id="help-button">How to play</button>
-          <a id="review-link" class="text-button hidden" target="_blank" rel="noopener">Review saved games</a>
         </div>
+        <p id="turn-line" class="turn-line"><span class="turn-phrase" role="status"></span><span class="turn-dots" aria-hidden="true"></span></p>
       </div>
       <div id="host-bar" class="toolbar-row hidden">
         <div id="mode-buttons" class="mode-buttons"></div>
+        <button type="button" class="text-button hidden" id="resign-button">Resign</button>
+        <button type="button" class="text-button" id="help-button">How to play</button>
+        <button type="button" class="text-button" id="about-button">About neural network</button>
+        <a id="review-link" class="text-button hidden" target="_blank" rel="noopener">Review saved games</a>
+        <button type="button" class="text-button hidden" id="settings-button">Settings</button>
         <button type="button" class="text-button hidden" id="reset-score">Reset score</button>
-        <p id="bot-note" class="hint"></p>
       </div>
     </header>
 
@@ -93,14 +97,13 @@
               </section>
 
               <div class="turn-zone">
-                <div class="turn-glow" aria-hidden="true"></div>
                 <div class="turn-slot">
                   <button type="button" class="quiet hidden" id="pass-button"></button>
                 </div>
 
                 <section class="you" aria-label="Your hand">
                   <div class="who">
-                    <h2 id="you-name">You</h2>
+                    <h2 id="you-name">Player</h2>
                     <p id="you-meta"></p>
                   </div>
                   <div id="hand" class="hand"></div>
@@ -120,7 +123,6 @@
             </label>
             <section id="panels" class="panels" aria-label="Bot evaluation"></section>
           </section>
-          <button type="button" class="primary confirm-move hidden" id="confirm-move">Confirm move</button>
         </div>
         <div id="live-eval" class="live-eval hidden">
           <p class="live-eval-name" id="live-eval-name-1"></p>
@@ -154,6 +156,38 @@
     </div>
   </div>
 
+  <div id="settings" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <form id="settings-form" class="dialog settings-dialog">
+      <h2 id="settings-title">Settings</h2>
+      <p class="hint">The bot uses these on its next move.</p>
+      <label>
+        Your name
+        <input id="settings-name" name="name" maxlength="20" autocomplete="nickname" required>
+      </label>
+      <label>
+        Think time, seconds
+        <input id="settings-think" name="think" type="number" min="0.2" max="120" step="0.1" required>
+      </label>
+      <label>
+        Imagined games limit
+        <input id="settings-imagined-games-limit" name="imagined_games_limit" type="number" min="1" max="1000000" step="1" required>
+      </label>
+      <label>
+        Imagined games per card limit (Post game analysis)
+        <input id="settings-imagined-games-per-card-limit" name="imagined_games_per_card_limit" type="number" min="1" max="100000" step="1" required>
+      </label>
+      <label>
+        Win-chance samples
+        <input id="settings-bar" name="bar_samples" type="number" min="1" max="20000" step="1" required>
+      </label>
+      <p id="settings-error" class="form-error" role="alert"></p>
+      <div class="settings-actions">
+        <button type="submit" class="primary">Save</button>
+        <button type="button" class="text-button" id="settings-cancel">Cancel</button>
+      </div>
+    </form>
+  </div>
+
   <div id="help" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="help-title">
     <div class="dialog help-dialog">
       <h2 id="help-title">How to play</h2>
@@ -167,6 +201,19 @@
         <li>When the draw pile runs out, the discard is shuffled back in, except its top card.</li>
       </ul>
       <button type="button" class="primary" id="help-close">Close</button>
+    </div>
+  </div>
+
+  <div id="about" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="about-title">
+    <div class="dialog about-dialog">
+      <h2 id="about-title">About neural network</h2>
+      <div class="about-copy">
+        <p>A neural network here is a program that learned to play Prší by playing a huge number of games. Nobody wrote a list of "if you hold this, play that." After each game it was told only whether it won, lost, or drew, and it slowly changed so the moves that led to wins became more likely.</p>
+        <p>This is a hard game for a computer for two reasons. You cannot see the other player's cards. And the moves already played can hint at what those hidden cards are.</p>
+        <p>On each turn the bot first looks at what it can know: its own cards, the piles on the table, and which cards the other player must or cannot hold. Then it imagines many possible deals of the hidden cards and tries moves on those imagined games. The network helps twice. It suggests which cards are worth trying, and it judges how a position looks without playing every imagined game to the end.</p>
+        <p>The network at this table is the seventh generation. The first learned against random play. Each later one learned against random play and against every earlier generation. Generation 7 played about 1.6 million games.</p>
+      </div>
+      <button type="button" class="primary" id="about-close">Close</button>
     </div>
   </div>
 
