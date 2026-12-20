@@ -1,6 +1,6 @@
 # Prší
 
-https://github.com/user-attachments/assets/9cacd9e5-1765-46ce-a85d-fadaabe50122
+https://github.com/user-attachments/assets/d3d7a784-a024-4823-843d-b0ed2954fda8
 
 What you are watching is two neural networks playing against each other in a game of Prší.
 
